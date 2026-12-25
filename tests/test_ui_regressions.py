@@ -734,7 +734,9 @@ class UiFixesTest(unittest.TestCase):
         self.assertTrue(self.wait_for(
             lambda: not self.window._state_worker_running))
         self.pump(0.2)
-        text = self.window.accounts_list.item(0).text()
+        from PyQt6.QtCore import Qt
+        text = self.window.accounts_list.item(0).data(
+            Qt.ItemDataRole.UserRole + 3)
         self.assertIn(app_mod.t("hu", "state_unknown"), text)
         self.assertNotIn(app_mod.t("hu", "state_connected"), text)
 

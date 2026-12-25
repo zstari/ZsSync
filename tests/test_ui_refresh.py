@@ -1,4 +1,4 @@
-"""1.1.0 interface refresh (item 58): sidebar, account cards,
+"""1.1.1 interface refresh (item 58): sidebar, account cards,
 Files columns, light/dark theme. Static checks always run; live
 widget checks run only where PyQt6 is available (the VM has no
 libEGL, so there the look is proven on the target machine)."""
@@ -22,7 +22,7 @@ except Exception:
 class StaticRefreshTests(unittest.TestCase):
     def test_version(self):
         import zssync_core as core
-        self.assertEqual(core.__version__, "1.1.0")
+        self.assertEqual(core.__version__, "1.1.1")
 
     def test_sidebar_and_header(self):
         for needle in ('setObjectName("sidebar")', "self.nav_list",
@@ -53,7 +53,42 @@ class StaticRefreshTests(unittest.TestCase):
     def test_theme_follows_system(self):
         self.assertIn("def is_dark_theme", APP_SRC)
         self.assertIn("def build_stylesheet", APP_SRC)
-        self.assertIn("build_stylesheet(is_dark_theme())", APP_SRC)
+        self.assertIn("build_stylesheet(dark)", APP_SRC)
+        self.assertIn("is_dark_theme()", APP_SRC)
+
+    def test_no_overlap_or_hscroll_item59(self):
+        # Card items carry no drawn text/icon behind the card widget.
+        self.assertIn('item = QListWidgetItem("")', APP_SRC)
+        self.assertIn('add_item = QListWidgetItem("")', APP_SRC)
+        self.assertIn("UserRole + 3", APP_SRC)
+        self.assertNotIn("item.setIcon(provider_qicon(acc.provider))",
+                         APP_SRC)
+        # No horizontal scrolling on cards, settings, bottom status.
+        self.assertGreaterEqual(
+            APP_SRC.count("ScrollBarAlwaysOff"), 4)
+        self.assertIn('setObjectName("cards")', APP_SRC)
+        self.assertIn("QListWidget.ResizeMode.Adjust", APP_SRC)
+        self.assertIn("QSize(0, card.sizeHint().height())", APP_SRC)
+
+    def test_contrast_and_settings_groups_item59(self):
+        self.assertIn("QGroupBox {{", APP_SRC)
+        self.assertIn("QGroupBox::title", APP_SRC)
+        self.assertIn("layout.setSpacing(16)", APP_SRC)
+        self.assertIn("form.setVerticalSpacing(10)", APP_SRC)
+        # Sidebar subtitle wraps and can shrink.
+        self.assertIn("self.subtitle_label.setWordWrap(True)", APP_SRC)
+
+    def test_theme_switch_and_thumbnailer_caps(self):
+        for key in ("set_theme", "theme_auto", "theme_light",
+                    "theme_dark", "set_hint_theme"):
+            self.assertGreaterEqual(APP_SRC.count(f'"{key}"'), 2, key)
+        self.assertIn("def apply_theme", APP_SRC)
+        self.assertIn("theme=self.theme.currentData()", APP_SRC)
+        # Thumbnailer helper: image-only, size/time caps, magic check.
+        self.assertIn("MAX_BYTES = 2 * 1024 * 1024", APP_SRC)
+        self.assertIn("signal.alarm(25)", APP_SRC)
+        self.assertIn("IMAGE_EXTS", APP_SRC)
+        self.assertIn("_is_image(data)", APP_SRC)
 
     def test_new_texts_both_languages(self):
         for key in ("app_subtitle", "accounts_heading",

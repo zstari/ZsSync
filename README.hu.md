@@ -8,7 +8,7 @@ rendszert követi, a Beállításokban átkapcsolható.
 
 *In English: [README.md](README.md)*
 
-**1.1.0 verzió.** Felületi ráncfelvarrás: oldalsávos navigáció
+**1.1.1 verzió.** Felületi ráncfelvarrás: oldalsávos navigáció
 ikonokkal, fiókkártyák szolgáltató-ikonnal, csatolási állapottal,
 tárhelycsíkkal és utolsó szinkronnal, „Új szolgáltatás
 hozzáadása” kártya, rendezettebb Fájlok nézet (név, szinkronállapot,
@@ -16,7 +16,16 @@ méret, módosítás dátuma, keresés), és a rendszert követő
 világos/sötét téma. Minden meglévő funkció megmarad: csatolás,
 szinkron, alváskezelés, frissítés telepítése választással,
 megosztás és kitűzés. Csak valós adat jelenik meg — kitalált
-szolgáltató vagy gomb nincs.
+szolgáltató vagy gomb nincs. Az 1.1.1 javítja a kártyafeliratok
+átfedését és levágását nagyobb betűskálán, világosabb kerettel
+választja el a kártyákat és a Beállítások csoportjait, és
+automatikus GitHub-kiadást hoz: egy `vX.Y.Z` címke létrehozásakor
+a .deb a címkézett forrásból épül (előbb tesztek) és SHA256
+ellenőrzőösszeggel publikálódik. A Beállításokban Rendszer/
+Világos/Sötét téma-kapcsoló is van, bélyegkép pedig csak a
+szolgáltató kis előnézetéből készül (custom-icon a csatolásban,
+Fájlok nézet) — böngészéskor előnézetért sosem töltődik le
+teljes fájl.
 
 **Dokumentumok:** [Biztonság](SECURITY.md) · [Adatvédelem](PRIVACY.md) · [Jogi szöveg](LEGAL.md) · [Harmadik féltől származó összetevők](NOTICE.md) · [Közreműködés](CONTRIBUTING.md) · [English](README.md)
 
@@ -139,10 +148,10 @@ adat csak a csatlakoztatott szolgáltató felé megy.
 
 ### A lehetőség: .deb (javasolt)
 
-Dupla kattintás a `zssync_1.1.0_amd64.deb` fájlra a fájlkezelőben, vagy:
+Dupla kattintás a `zssync_1.1.1_amd64.deb` fájlra a fájlkezelőben, vagy:
 
 ```bash
-sudo apt install ./zssync_1.1.0_amd64.deb
+sudo apt install ./zssync_1.1.1_amd64.deb
 ```
 
 A függőségeket (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin;
@@ -157,7 +166,7 @@ mappádban.
 ### B lehetőség: install.sh (felhasználói, sudo nélkül)
 
 ```bash
-tar -xzf zssync-1.1.0.tar.gz && cd zssync-1.1.0 && ./install.sh
+tar -xzf zssync-1.1.1.tar.gz && cd zssync-1.1.1 && ./install.sh
 ```
 
 A `~/.local/lib/zssync` alá telepít, indítóval a `~/.local/bin/zssync`
@@ -638,9 +647,17 @@ telepítő/eltávolító viselkedését teszt-HOME-os próbák bizonyítják
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # packaging/zssync_1.1.0_amd64.deb készül
+./packaging/build_deb.sh   # packaging/zssync_1.1.1_amd64.deb készül
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reprodukálható
 ```
+
+A kiadás automatikus: egy `vX.Y.Z` címke (a programverzióval
+egyezően) elindítja a `.github/workflows/release.yml`
+munkafolyamatot, amely lefuttatja a teszteket, SHA256
+ellenőrzéssel letölti a rögzített rclone-t, legenerálja az
+ikonokat, megépíti a .deb-et és GitHub release-t publikál a
+csomaggal és az ellenőrzőösszegével. A munkafolyamat meglévő
+címkére kézzel is indítható.
 
 ## Jogi szöveg
 

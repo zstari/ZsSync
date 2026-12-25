@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -1606,6 +1606,7 @@ class Paths:
 @dataclass
 class Settings:
     language: str = "auto"            # auto | hu | en
+    theme: str = "auto"               # auto | light | dark (1.1.1)
     cache_max_gb: float = 20.0        # space limit on this computer
     cache_max_age_hours: int = 720    # 30 days
     poll_interval_minutes: int = 5    # cloud change check
@@ -1640,6 +1641,8 @@ class Settings:
     def validate(self) -> None:
         if self.language not in ("auto", "hu", "en"):
             raise ValueError("language must be auto, hu or en")
+        if self.theme not in ("auto", "light", "dark"):
+            raise ValueError("theme must be auto, light or dark")
         if not (0.1 <= float(self.cache_max_gb) <= 10000):
             raise ValueError("cache_max_gb out of range (0.1–10000)")
         if not (1 <= int(self.cache_max_age_hours) <= 24 * 365):

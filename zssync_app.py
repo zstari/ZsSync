@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.1.0).
+"""ZsSync PyQt6 interface (1.1.1).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -303,6 +303,11 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "accounts_heading": "Fiókok",
         "accounts_subheading": "Csatolt felhőszolgáltatások és tárolók",
         "accounts_search": "Keresés a fiókok között…",
+        "set_theme": "Téma",
+        "theme_auto": "Rendszer",
+        "theme_light": "Világos",
+        "theme_dark": "Sötét",
+        "set_hint_theme": "A ZsSync kinézete. Rendszer esetén a rendszer világos/sötét beállítását követi; mentéskor azonnal érvénybe lép.",
         "add_service": "Új szolgáltatás hozzáadása",
         "add_service_hint": "Google Drive, OneDrive, MEGA, Box, titkosított mappa",
         "storage_percent_used": "{percent}% felhasználva",
@@ -357,6 +362,11 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "accounts_heading": "Accounts",
         "accounts_subheading": "Connected cloud services and storage",
         "accounts_search": "Search accounts…",
+        "set_theme": "Theme",
+        "theme_auto": "System",
+        "theme_light": "Light",
+        "theme_dark": "Dark",
+        "set_hint_theme": "How ZsSync looks. System follows the system light/dark setting; applies immediately on save.",
         "add_service": "Add a new service",
         "add_service_hint": "Google Drive, OneDrive, MEGA, Box, encrypted folder",
         "storage_percent_used": "{percent}% used",
@@ -676,19 +686,19 @@ def is_dark_theme(palette=None) -> bool:
 
 
 def build_stylesheet(dark: bool) -> str:
-    """1.1.0 interface refresh: rounded cards, sidebar, roomy layout.
+    """1.1.1 interface refresh: rounded cards, sidebar, roomy layout.
 
     Colours follow the system light/dark theme; no fixed light-only
     palette. Text sizes stay relative so the system font scale
     (e.g. 1.2) keeps working without clipping.
     """
     if dark:
-        bg, panel, card, border = "#161a22", "#1d222d", "#222836", "#333b4d"
+        bg, panel, card, border = "#12151d", "#1a1f2a", "#232a3a", "#46536e"
         text, muted, accent = "#eef1f6", "#9aa6b8", "#3d8bff"
         accent_soft, ok_bg, ok_text = "#173a2a", "#173a2a", "#5fd68b"
         hover, input_bg = "#262e3f", "#1a1f2a"
     else:
-        bg, panel, card, border = "#f4f6fa", "#eef2f8", "#ffffff", "#dbe2ee"
+        bg, panel, card, border = "#e9edf4", "#dde5f0", "#ffffff", "#aebdd2"
         text, muted, accent = "#16233a", "#5b6b82", "#1f6fe0"
         accent_soft, ok_bg, ok_text = "#e3eefc", "#e2f4e7", "#177245"
         hover, input_bg = "#e8eef7", "#ffffff"
@@ -708,8 +718,14 @@ def build_stylesheet(dark: bool) -> str:
         border-right: 1px solid {border}; }}
     QFrame#card {{ background: {card}; border: 1px solid {border};
         border-radius: 14px; }}
-    QFrame#addCard {{ background: transparent;
+    QFrame#addCard {{ background: {panel};
         border: 2px dashed {border}; border-radius: 14px; }}
+    QGroupBox {{ background: {card}; border: 1px solid {border};
+        border-radius: 12px; margin-top: 14px; padding: 16px 14px 12px 14px;
+        font-weight: 700; }}
+    QGroupBox::title {{ subcontrol-origin: margin; left: 12px;
+        padding: 0 6px; color: {text}; }}
+    QCheckBox {{ spacing: 8px; padding: 3px 0; }}
     QListWidget#nav {{ background: transparent; border: none;
         outline: none; }}
     QListWidget#nav::item {{ border-radius: 10px; padding: 9px 10px;
@@ -717,6 +733,9 @@ def build_stylesheet(dark: bool) -> str:
     QListWidget#nav::item:hover {{ background: {hover}; }}
     QListWidget#nav::item:selected {{ background: {accent_soft};
         color: {accent}; font-weight: 700; }}
+    QListWidget#cards {{ background: transparent; border: none; }}
+    QListWidget#cards::item {{ background: transparent; padding: 0; }}
+    QListWidget#cards::item:selected {{ background: transparent; }}
     QListWidget, QTreeWidget {{ background: {card};
         border: 1px solid {border}; border-radius: 12px;
         alternate-background-color: {panel}; outline: none; }}
@@ -1529,6 +1548,7 @@ working. Any doubt -> exit 1 (generic icon), never a download.
 """
 import json
 import mimetypes
+import signal
 import os
 import shlex
 import subprocess
@@ -1610,9 +1630,31 @@ def delegate(inp, out, size, own_name):
     return False
 
 
+MAX_BYTES = 2 * 1024 * 1024
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp",
+              ".tif", ".tiff"}
+
+
+def _is_image(data):
+    return bool(data) and (
+        data[:3] == b"\\xff\\xd8\\xff" or data[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+        or data[:6] in (b"GIF87a", b"GIF89a")
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+        or data[:2] == b"BM" or data[:4] in (b"II*\\x00", b"MM\\x00*"))
+
+
 def main(argv):
     if len(argv) != 4:
         return 2
+    # Hard time limit: a thumbnail must never hang the file manager.
+    try:
+        signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(
+            TimeoutError()))
+        signal.alarm(25)
+    except Exception:
+        pass
+    if Path(argv[1]).suffix.lower() not in IMAGE_EXTS:
+        return 1  # images only; anything else: generic icon
     inp, out, size = argv[1], argv[2], argv[3]
     try:
         config = load_config()
@@ -1642,7 +1684,7 @@ def main(argv):
         data = mgr.provider_thumbnail(account, rel)
     except Exception:
         return 1
-    if not data:
+    if not data or len(data) > MAX_BYTES or not _is_image(data):
         return 1
     # Prefer real PNG via Qt when available; gdk-pixbuf also sniffs
     # JPEG/PNG content, which is the fallback (unproven in Nemo).
@@ -1804,8 +1846,13 @@ class SettingsDialog(QDialog):
         outer = QVBoxLayout(self)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inner = QWidget()
         layout = QVBoxLayout(inner)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(16)
         scroll.setWidget(inner)
         outer.addWidget(scroll, 1)
         settings = window.settings
@@ -1813,6 +1860,10 @@ class SettingsDialog(QDialog):
         def group(title_key):
             box = QGroupBox(t(self.lang, title_key))
             form = QFormLayout(box)
+            form.setContentsMargins(14, 18, 14, 12)
+            form.setHorizontalSpacing(14)
+            form.setVerticalSpacing(10)
+            form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
             form.setFieldGrowthPolicy(
                 QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
             layout.addWidget(box)
@@ -1820,7 +1871,11 @@ class SettingsDialog(QDialog):
 
         def hint(form, key):
             label = QLabel(t(self.lang, key))
+            label.setObjectName("muted")
             label.setWordWrap(True)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                QSizePolicy.Policy.Preferred)
+            label.setMinimumWidth(0)
             form.addRow(label)
             return label
 
@@ -1834,6 +1889,14 @@ class SettingsDialog(QDialog):
         self.language.setCurrentIndex(max(idx, 0))
         form.addRow(t(self.lang, "set_language"), self.language)
         hint(form, "set_hint_language")
+        self.theme = QComboBox()
+        self.theme.addItem(t(self.lang, "theme_auto"), "auto")
+        self.theme.addItem(t(self.lang, "theme_light"), "light")
+        self.theme.addItem(t(self.lang, "theme_dark"), "dark")
+        idx = self.theme.findData(getattr(settings, "theme", "auto"))
+        self.theme.setCurrentIndex(max(idx, 0))
+        form.addRow(t(self.lang, "set_theme"), self.theme)
+        hint(form, "set_hint_theme")
         # Autostart checkbox shows the *effective* system state: if the
         # user disabled it in the system, we show it off and respect it
         # until they explicitly turn it back on here.
@@ -2026,6 +2089,7 @@ class SettingsDialog(QDialog):
             s = core.update_settings(
                 self.window.paths, self.window.settings,
                 language=self.language.currentData(),
+                theme=self.theme.currentData(),
                 cache_max_gb=self.cache_gb.value(),
                 cache_max_age_hours=self.cache_age.value(),
                 poll_interval_minutes=self.poll.value(),
@@ -2087,6 +2151,7 @@ class SettingsDialog(QDialog):
         if new_excludes != self._old_excludes:
             self._offer_apply_excludes(new_excludes)
         self.window.apply_language()
+        self.window.apply_theme()
         self.window._on_settings_saved()
         self.accept()
 
@@ -3599,11 +3664,11 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(920, 600)
         fit_window(self, 1220, 800)
 
-        # 1.1.0 interface refresh: sidebar navigation, header with
+        # 1.1.1 interface refresh: sidebar navigation, header with
         # logo, account cards. The QTabWidget stays as the page
         # container (tab bar hidden, sidebar drives it) so every
         # existing page, signal and test keeps working unchanged.
-        self.setStyleSheet(build_stylesheet(is_dark_theme()))
+        self.apply_theme()
         central = QWidget()
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
@@ -3611,8 +3676,8 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setMinimumWidth(216)
-        sidebar.setMaximumWidth(260)
+        sidebar.setMinimumWidth(200)
+        sidebar.setMaximumWidth(280)
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(14, 16, 14, 14)
         side.setSpacing(6)
@@ -3626,9 +3691,14 @@ class MainWindow(QMainWindow):
         titles.setSpacing(0)
         self.title_label = QLabel("ZsSync")
         self.title_label.setObjectName("title")
+        self.title_label.setWordWrap(True)
         self.subtitle_label = QLabel()
         self.subtitle_label.setObjectName("muted")
         self.subtitle_label.setWordWrap(True)
+        for _lbl in (self.title_label, self.subtitle_label):
+            _lbl.setSizePolicy(QSizePolicy.Policy.Ignored,
+                               QSizePolicy.Policy.Preferred)
+            _lbl.setMinimumWidth(0)
         titles.addWidget(self.title_label)
         titles.addWidget(self.subtitle_label)
         header.addLayout(titles, 1)
@@ -3673,6 +3743,7 @@ class MainWindow(QMainWindow):
         side.addWidget(self.about_btn)
         self.version_label = QLabel(f"ZsSync {core.__version__}")
         self.version_label.setObjectName("muted")
+        self.version_label.setWordWrap(True)
         side.addWidget(self.version_label)
         root.addWidget(sidebar)
 
@@ -3756,6 +3827,8 @@ class MainWindow(QMainWindow):
         self._bottom_scroll = QScrollArea()
         self._bottom_scroll.setWidgetResizable(True)
         self._bottom_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._bottom_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._bottom_scroll.setWidget(bottom)
         line = max(18, self.fontMetrics().height())
         self._bottom_scroll.setMinimumHeight(3 * line)
@@ -3792,6 +3865,13 @@ class MainWindow(QMainWindow):
         self._startup_timer.setSingleShot(True)
         self._startup_timer.timeout.connect(self._startup_auto)
         self._startup_timer.start(1500)
+
+    def apply_theme(self):
+        """Theme switch (1.1.1): system/light/dark, no restart."""
+        choice = getattr(self.settings, "theme", "auto")
+        dark = (choice == "dark"
+                or (choice == "auto" and is_dark_theme()))
+        self.setStyleSheet(build_stylesheet(dark))
 
     # -- tab construction ----------------------------------------------------
     def _button_column(self, buttons: list[QPushButton]) -> QWidget:
@@ -3861,10 +3941,14 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout()
         layout.setSpacing(12)
         self.accounts_list = QListWidget()
+        self.accounts_list.setObjectName("cards")
         self.accounts_list.setWordWrap(True)
-        self.accounts_list.setMinimumWidth(380)
+        self.accounts_list.setMinimumWidth(320)
         self.accounts_list.setSpacing(10)
-        self.accounts_list.setIconSize(QSize(44, 44))
+        self.accounts_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.accounts_list.setResizeMode(
+            QListWidget.ResizeMode.Adjust)
         self.accounts_list.currentItemChanged.connect(
             lambda *_: self._update_account_buttons())
         self.accounts_list.itemClicked.connect(
@@ -3908,8 +3992,10 @@ class MainWindow(QMainWindow):
             if item.data(Qt.ItemDataRole.UserRole + 2):
                 item.setHidden(False)  # add-service card always shows
                 continue
+            haystack = (item.data(Qt.ItemDataRole.UserRole + 3)
+                        or item.text())
             item.setHidden(bool(needle)
-                           and needle not in item.text().casefold())
+                           and needle not in str(haystack).casefold())
 
     def _account_card_clicked(self, item):
         if item is not None and item.data(Qt.ItemDataRole.UserRole + 2):
@@ -3924,7 +4010,7 @@ class MainWindow(QMainWindow):
         return last
 
     def _account_card(self, acc) -> QWidget:
-        """1.1.0 account card: real data only.
+        """1.1.1 account card: real data only.
 
         Provider icon, name, mounted pill, storage bar with percent
         (only when the provider reported a total), last sync from
@@ -3946,6 +4032,9 @@ class MainWindow(QMainWindow):
         name = QLabel(acc.label)
         name.setObjectName("cardName")
         name.setWordWrap(True)
+        name.setSizePolicy(QSizePolicy.Policy.Ignored,
+                           QSizePolicy.Policy.Preferred)
+        name.setMinimumWidth(0)
         titles.addWidget(name)
         sub = provider_label(self.lang, acc.provider)
         if getattr(acc, "drive_email", ""):
@@ -3953,6 +4042,9 @@ class MainWindow(QMainWindow):
         sub_label = QLabel(sub)
         sub_label.setObjectName("muted")
         sub_label.setWordWrap(True)
+        sub_label.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                QSizePolicy.Policy.Preferred)
+        sub_label.setMinimumWidth(0)
         titles.addWidget(sub_label)
         head.addLayout(titles, 1)
         mounted = self._account_state(acc) == core.State.MOUNTED
@@ -3993,6 +4085,9 @@ class MainWindow(QMainWindow):
         sync_label = QLabel(sync_text)
         sync_label.setObjectName("muted")
         sync_label.setWordWrap(True)
+        sync_label.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                 QSizePolicy.Policy.Preferred)
+        sync_label.setMinimumWidth(0)
         foot.addWidget(sync_label, 1)
         mount_btn = QPushButton(t(self.lang, "btn_mount"))
         mount_btn.setEnabled(not mounted)
@@ -4002,6 +4097,10 @@ class MainWindow(QMainWindow):
         open_btn.setEnabled(mounted)
         open_btn.clicked.connect(
             lambda _=False, a=acc: self._open_account_folder(a))
+        for _btn in (mount_btn, open_btn):
+            _btn.setMinimumWidth(0)
+            _btn.setSizePolicy(QSizePolicy.Policy.Preferred,
+                               QSizePolicy.Policy.Fixed)
         foot.addWidget(mount_btn)
         foot.addWidget(open_btn)
         box.addLayout(foot)
@@ -4024,6 +4123,10 @@ class MainWindow(QMainWindow):
         title = QLabel(t(self.lang, "add_service"))
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setObjectName("cardName")
+        title.setWordWrap(True)
+        title.setSizePolicy(QSizePolicy.Policy.Ignored,
+                            QSizePolicy.Policy.Preferred)
+        title.setMinimumWidth(0)
         box.addWidget(title)
         hint = QLabel(t(self.lang, "add_service_hint"))
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -5259,20 +5362,25 @@ class MainWindow(QMainWindow):
             error = self._account_errors.get(acc.id)
             if error:
                 lines.append(t(self.lang, "state_error", detail=error))
-            item = QListWidgetItem("\n".join(lines))
+            # Item text/icon would be drawn behind the card widget
+            # (overlapping double labels, item 59): keep the text
+            # only as search data, show just the card.
+            item = QListWidgetItem("")
             item.setData(Qt.ItemDataRole.UserRole, acc.id)
-            item.setIcon(provider_qicon(acc.provider))
+            item.setData(Qt.ItemDataRole.UserRole + 3, "\n".join(lines))
+            item.setToolTip("\n".join(lines))
             self.accounts_list.addItem(item)
             card = self._account_card(acc)
-            item.setSizeHint(card.sizeHint())
+            item.setSizeHint(QSize(0, card.sizeHint().height()))
             self.accounts_list.setItemWidget(item, card)
             if acc.id == selected:
                 self.accounts_list.setCurrentItem(item)
-        add_item = QListWidgetItem(t(self.lang, "add_service"))
+        add_item = QListWidgetItem("")
         add_item.setData(Qt.ItemDataRole.UserRole + 2, True)
+        add_item.setToolTip(t(self.lang, "add_service"))
         self.accounts_list.addItem(add_item)
         add_card = self._add_service_card()
-        add_item.setSizeHint(add_card.sizeHint())
+        add_item.setSizeHint(QSize(0, add_card.sizeHint().height()))
         self.accounts_list.setItemWidget(add_item, add_card)
         if self.accounts_list.currentItem() is None and self._accounts:
             self.accounts_list.setCurrentRow(0)

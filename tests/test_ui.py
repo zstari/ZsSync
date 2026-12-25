@@ -109,9 +109,14 @@ class UiTestCase(unittest.TestCase):
         self.assertEqual(self.window.activity_tabs.count(), 2)
 
     def test_account_list_shows_fake_account(self):
-        # 1 account card + the add-service card (1.1.0).
+        # 1 account card + the add-service card (1.1.1).
         self.assertEqual(self.window.accounts_list.count(), 2)
-        self.assertIn("Google Drive", self.window.accounts_list.item(0).text())
+        item = self.window.accounts_list.item(0)
+        # Item 59: card widget only, no item text drawn behind it.
+        self.assertEqual(item.text(), "")
+        from PyQt6.QtCore import Qt
+        self.assertIn("Google Drive",
+                      item.data(Qt.ItemDataRole.UserRole + 3))
 
     def test_language_switch_relabels(self):
         hu_titles = [self.window.tabs.tabText(i) for i in range(4)]
