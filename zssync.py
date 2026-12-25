@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync entry point (1.1.1).
+"""ZsSync entry point (1.1.2).
 
 ``--version`` and ``--action pin|free|sync|share|unshare <path>...`` run fully
 headless: PyQt6 is not even imported, let alone a QApplication created

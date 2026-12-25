@@ -78,7 +78,7 @@ class SyncTest(unittest.TestCase):
 
     # core 0.5.0 additions --------------------------------------------------
     def test_core_version_and_defaults(self):
-        self.assertEqual(core.__version__, "1.1.1")
+        self.assertEqual(core.__version__, "1.1.2")
         self.assertIn("node_modules/**", core.DEFAULT_EXCLUDES)
         s = core.Settings()
         self.assertTrue(s.notifications)

@@ -565,8 +565,8 @@ class TestLicence24(unittest.TestCase):
         self.assertIn("Riverbank Computing", BUILD_SRC)
         self.assertIn("remove|deconfigure|upgrade", BUILD_SRC)
         self.assertNotIn("restart it after the upgrade", BUILD_SRC)
-        self.assertIn('VERSION="1.1.1"', BUILD_SRC)
-        self.assertIn('VERSION="1.1.1"', INSTALL_SRC)
+        self.assertIn('VERSION="1.1.2"', BUILD_SRC)
+        self.assertIn('VERSION="1.1.2"', INSTALL_SRC)
 
 
 class TestPrermUpgrade45(unittest.TestCase):

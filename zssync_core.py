@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -1606,7 +1606,7 @@ class Paths:
 @dataclass
 class Settings:
     language: str = "auto"            # auto | hu | en
-    theme: str = "auto"               # auto | light | dark (1.1.1)
+    theme: str = "auto"               # auto | light | dark (1.1.2)
     cache_max_gb: float = 20.0        # space limit on this computer
     cache_max_age_hours: int = 720    # 30 days
     poll_interval_minutes: int = 5    # cloud change check

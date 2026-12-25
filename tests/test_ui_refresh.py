@@ -1,4 +1,4 @@
-"""1.1.1 interface refresh (item 58): sidebar, account cards,
+"""1.1.2 interface refresh (item 58): sidebar, account cards,
 Files columns, light/dark theme. Static checks always run; live
 widget checks run only where PyQt6 is available (the VM has no
 libEGL, so there the look is proven on the target machine)."""
@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 PROJECT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT))
 APP_SRC = (PROJECT / "zssync_app.py").read_text(encoding="utf-8")
+CORE_SRC = (PROJECT / "zssync_core.py").read_text(encoding="utf-8")
 
 try:
     from PyQt6.QtWidgets import QApplication  # noqa: F401
@@ -22,7 +23,7 @@ except Exception:
 class StaticRefreshTests(unittest.TestCase):
     def test_version(self):
         import zssync_core as core
-        self.assertEqual(core.__version__, "1.1.1")
+        self.assertEqual(core.__version__, "1.1.2")
 
     def test_sidebar_and_header(self):
         for needle in ('setObjectName("sidebar")', "self.nav_list",
@@ -73,7 +74,7 @@ class StaticRefreshTests(unittest.TestCase):
     def test_contrast_and_settings_groups_item59(self):
         self.assertIn("QGroupBox {{", APP_SRC)
         self.assertIn("QGroupBox::title", APP_SRC)
-        self.assertIn("layout.setSpacing(16)", APP_SRC)
+        self.assertIn("layout.setSpacing(18)", APP_SRC)
         self.assertIn("form.setVerticalSpacing(10)", APP_SRC)
         # Sidebar subtitle wraps and can shrink.
         self.assertIn("self.subtitle_label.setWordWrap(True)", APP_SRC)
@@ -114,3 +115,27 @@ class LiveRefreshTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PremiumPolishTests(unittest.TestCase):
+    """1.1.2: premium polish, no cramped columns, readable footer."""
+
+    def test_app_wide_theme_and_palette(self):
+        self.assertIn("app.setStyleSheet(sheet)", APP_SRC)
+        self.assertIn("app.setPalette(palette)", APP_SRC)
+        self.assertIn("QScrollArea > QWidget > QWidget", APP_SRC)
+        self.assertIn("QFrame#footer", APP_SRC)
+        self.assertIn("QFrame#toolbar", APP_SRC)
+
+    def test_groupbox_title_not_clipped(self):
+        self.assertIn("subcontrol-origin: border", APP_SRC)
+        self.assertIn("margin-top: 20px", APP_SRC)
+
+    def test_action_toolbar_replaces_side_column(self):
+        self.assertIn("def _action_toolbar", APP_SRC)
+        self.assertIn("self._action_toolbar([", APP_SRC)
+        self.assertNotIn("layout.addWidget(self._button_column([",
+                         APP_SRC)
+
+    def test_version_112(self):
+        self.assertIn('__version__ = "1.1.2"', CORE_SRC)

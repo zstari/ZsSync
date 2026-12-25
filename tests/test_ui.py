@@ -109,7 +109,7 @@ class UiTestCase(unittest.TestCase):
         self.assertEqual(self.window.activity_tabs.count(), 2)
 
     def test_account_list_shows_fake_account(self):
-        # 1 account card + the add-service card (1.1.1).
+        # 1 account card + the add-service card (1.1.2).
         self.assertEqual(self.window.accounts_list.count(), 2)
         item = self.window.accounts_list.item(0)
         # Item 59: card widget only, no item text drawn behind it.

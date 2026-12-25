@@ -8,14 +8,14 @@ follows the system and can be switched in Settings.
 
 *Magyarul: [README.hu.md](README.hu.md)*
 
-**Version 1.1.1.** Interface refresh: sidebar navigation with
+**Version 1.1.2.** Premium interface polish in every view: grouped action bars instead of cramped side columns, readable footer in both themes, settings group titles without clipping, consistent spacing and contrast in light and dark themes.
 icons, account cards with provider icon, mounted state, storage
 bar and last sync, an "add a new service" card, a tidier Files
 view (name, sync state, size, modified date, search), and a
 light/dark theme that follows the system. Every existing feature
 stays: mounting, sync, sleep handling, update install choice,
 sharing and pinning. Only real data is shown — no invented
-providers or buttons. Version 1.1.1 fixes card label overlap and
+providers or buttons. Version 1.1.2 fixes card label overlap and
 clipping at larger font scales, separates cards and Settings
 groups with clearer borders, and adds automatic GitHub releases:
 pushing a `vX.Y.Z` tag builds the .deb from the tagged source
@@ -136,10 +136,10 @@ data goes only to the provider you connected.
 
 ### Option A: .deb (recommended)
 
-Double-click `zssync_1.1.1_amd64.deb` in the file manager, or:
+Double-click `zssync_1.1.2_amd64.deb` in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.1.1_amd64.deb
+sudo apt install ./zssync_1.1.2_amd64.deb
 ```
 
 Dependencies (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin; Nemo,
@@ -153,7 +153,7 @@ in your own home folder.
 ### Option B: install.sh (user-level, no sudo)
 
 ```bash
-tar -xzf zssync-1.1.1.tar.gz && cd zssync-1.1.1 && ./install.sh
+tar -xzf zssync-1.1.2.tar.gz && cd zssync-1.1.2 && ./install.sh
 ```
 
 Installs under `~/.local/lib/zssync` with a launcher at
@@ -602,7 +602,7 @@ uninstaller behaviour is proven by test-HOME trials
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # builds packaging/zssync_1.1.1_amd64.deb
+./packaging/build_deb.sh   # builds packaging/zssync_1.1.2_amd64.deb
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reproducible
 ```
 

@@ -85,7 +85,7 @@ class NewSettings(unittest.TestCase):
             core.Settings.from_dict({"last_update_check_ts": -1})
 
     def test_version_is_1_0_0(self):
-        self.assertEqual(core.__version__, "1.1.1")
+        self.assertEqual(core.__version__, "1.1.2")
 
     def test_new_strings_bilingual(self):
         self.assertEqual(set(core.STRINGS["hu"]),

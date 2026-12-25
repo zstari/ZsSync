@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.1.1).
+"""ZsSync PyQt6 interface (1.1.2).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -33,7 +33,7 @@ from PyQt6.QtGui import (QAction, QColor, QDesktopServices, QFont,
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QFrame, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea,
     QSpinBox, QSystemTrayIcon, QMenu,
@@ -686,7 +686,7 @@ def is_dark_theme(palette=None) -> bool:
 
 
 def build_stylesheet(dark: bool) -> str:
-    """1.1.1 interface refresh: rounded cards, sidebar, roomy layout.
+    """1.1.2 interface refresh: rounded cards, sidebar, roomy layout.
 
     Colours follow the system light/dark theme; no fixed light-only
     palette. Text sizes stay relative so the system font scale
@@ -721,10 +721,12 @@ def build_stylesheet(dark: bool) -> str:
     QFrame#addCard {{ background: {panel};
         border: 2px dashed {border}; border-radius: 14px; }}
     QGroupBox {{ background: {card}; border: 1px solid {border};
-        border-radius: 12px; margin-top: 14px; padding: 16px 14px 12px 14px;
-        font-weight: 700; }}
-    QGroupBox::title {{ subcontrol-origin: margin; left: 12px;
-        padding: 0 6px; color: {text}; }}
+        border-radius: 14px; margin-top: 20px;
+        padding: 22px 16px 14px 16px; font-weight: 700; }}
+    QGroupBox::title {{ subcontrol-origin: border;
+        subcontrol-position: top left; left: 14px; top: 4px;
+        background: {card}; border-radius: 6px;
+        padding: 2px 8px; color: {text}; }}
     QCheckBox {{ spacing: 8px; padding: 3px 0; }}
     QListWidget#nav {{ background: transparent; border: none;
         outline: none; }}
@@ -747,7 +749,7 @@ def build_stylesheet(dark: bool) -> str:
         border: none; border-bottom: 1px solid {border};
         padding: 7px 8px; font-weight: 600; }}
     QPushButton {{ background: {card}; border: 1px solid {border};
-        border-radius: 9px; padding: 7px 14px; }}
+        border-radius: 9px; padding: 8px 16px; min-height: 20px; }}
     QPushButton:hover {{ background: {hover}; }}
     QPushButton:disabled {{ color: {muted}; }}
     QPushButton#primary {{ background: {accent}; color: #ffffff;
@@ -763,7 +765,42 @@ def build_stylesheet(dark: bool) -> str:
         border-radius: 4px; height: 8px; text-align: center; }}
     QProgressBar::chunk {{ background: {accent}; border-radius: 4px; }}
     QTabWidget::pane {{ border: none; background: transparent; }}
-    QScrollArea {{ border: none; background: transparent; }}
+    QScrollArea, QAbstractScrollArea {{ border: none;
+        background: transparent; color: {text}; }}
+    QScrollArea > QWidget > QWidget {{ background: transparent; }}
+    QWidget#page, QWidget#footerInner {{ background: transparent; }}
+    QFrame#footer {{ background: {panel}; border: 1px solid {border};
+        border-radius: 12px; }}
+    QFrame#toolbar {{ background: {card}; border: 1px solid {border};
+        border-radius: 14px; }}
+    QTabWidget::tab-bar {{ alignment: left; }}
+    QTabBar::tab {{ background: {panel}; color: {muted};
+        border: 1px solid {border}; border-radius: 9px;
+        padding: 7px 16px; margin-right: 6px; }}
+    QTabBar::tab:selected {{ background: {accent_soft};
+        color: {accent}; font-weight: 700; }}
+    QCheckBox::indicator {{ width: 18px; height: 18px;
+        border: 1px solid {border}; border-radius: 5px;
+        background: {input_bg}; }}
+    QCheckBox::indicator:checked {{ background: {accent};
+        border-color: {accent}; }}
+    QComboBox::drop-down {{ border: none; width: 26px; }}
+    QPushButton#danger {{ color: #c0392b; }}
+    QScrollBar:vertical {{ background: transparent; width: 10px;
+        margin: 2px; }}
+    QScrollBar::handle:vertical {{ background: {border};
+        border-radius: 5px; min-height: 32px; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+        height: 0; }}
+    QScrollBar:horizontal {{ background: transparent; height: 10px;
+        margin: 2px; }}
+    QScrollBar::handle:horizontal {{ background: {border};
+        border-radius: 5px; min-width: 32px; }}
+    QScrollBar::add-line:horizontal,
+    QScrollBar::sub-line:horizontal {{ width: 0; }}
+    QToolTip {{ background: {card}; color: {text};
+        border: 1px solid {border}; border-radius: 8px;
+        padding: 6px 9px; }}
     QMenu {{ background: {card}; border: 1px solid {border};
         border-radius: 10px; padding: 6px; }}
     QMenu::item {{ border-radius: 7px; padding: 6px 22px; }}
@@ -1851,8 +1888,8 @@ class SettingsDialog(QDialog):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inner = QWidget()
         layout = QVBoxLayout(inner)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(16)
+        layout.setContentsMargins(10, 4, 10, 10)
+        layout.setSpacing(18)
         scroll.setWidget(inner)
         outer.addWidget(scroll, 1)
         settings = window.settings
@@ -2045,6 +2082,7 @@ class SettingsDialog(QDialog):
 
         buttons = QHBoxLayout()
         save = QPushButton(t(self.lang, "btn_save"))
+        save.setObjectName("primary")
         cancel = QPushButton(t(self.lang, "btn_cancel"))
         save.clicked.connect(self._save)
         cancel.clicked.connect(self.reject)
@@ -3664,7 +3702,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(920, 600)
         fit_window(self, 1220, 800)
 
-        # 1.1.1 interface refresh: sidebar navigation, header with
+        # 1.1.2 interface refresh: sidebar navigation, header with
         # logo, account cards. The QTabWidget stays as the page
         # container (tab bar hidden, sidebar drives it) so every
         # existing page, signal and test keeps working unchanged.
@@ -3818,9 +3856,11 @@ class MainWindow(QMainWindow):
         # Bottom status/warning texts live in a scroll area with a
         # font-scaled minimum height: at 1.2 text scale the warning
         # was clipped at the window bottom (item 30).
-        bottom = QWidget()
+        bottom = QFrame()
+        bottom.setObjectName("footer")
         bottom_layout = QVBoxLayout(bottom)
-        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setContentsMargins(14, 10, 14, 10)
+        bottom_layout.setSpacing(4)
         bottom_layout.addWidget(self.storage_label)
         bottom_layout.addWidget(self.info_label)
         bottom_layout.addWidget(self.warn_label)
@@ -3867,11 +3907,31 @@ class MainWindow(QMainWindow):
         self._startup_timer.start(1500)
 
     def apply_theme(self):
-        """Theme switch (1.1.1): system/light/dark, no restart."""
+        """Theme switch (1.1.2): system/light/dark, no restart."""
         choice = getattr(self.settings, "theme", "auto")
         dark = (choice == "dark"
                 or (choice == "auto" and is_dark_theme()))
-        self.setStyleSheet(build_stylesheet(dark))
+        sheet = build_stylesheet(dark)
+        app = QApplication.instance()
+        if app is not None:
+            # App-wide: dialogs, menus and scroll viewports follow
+            # the chosen theme too (1.1.2: no dark-on-dark footer).
+            app.setStyleSheet(sheet)
+            palette = app.palette()
+            from PyQt6.QtGui import QColor
+            roles = {
+                QPalette.ColorRole.Window: "#12151d" if dark else "#e9edf4",
+                QPalette.ColorRole.Base: "#232a3a" if dark else "#ffffff",
+                QPalette.ColorRole.AlternateBase: "#1a1f2a" if dark else "#dde5f0",
+                QPalette.ColorRole.Text: "#eef1f6" if dark else "#16233a",
+                QPalette.ColorRole.WindowText: "#eef1f6" if dark else "#16233a",
+                QPalette.ColorRole.Button: "#232a3a" if dark else "#ffffff",
+                QPalette.ColorRole.ButtonText: "#eef1f6" if dark else "#16233a",
+            }
+            for role, colour in roles.items():
+                palette.setColor(role, QColor(colour))
+            app.setPalette(palette)
+        self.setStyleSheet(sheet)
 
     # -- tab construction ----------------------------------------------------
     def _button_column(self, buttons: list[QPushButton]) -> QWidget:
@@ -3902,6 +3962,26 @@ class MainWindow(QMainWindow):
         self._button_columns.append((holder, scroll, buttons))
         self._size_button_column(holder, scroll, buttons)
         return scroll
+
+    def _action_toolbar(self, buttons):
+        """Premium action bar (1.1.2): grouped grid in a card,
+        full width under the content, never a cramped side column.
+        Buttons wrap by grid rows, labels never clip."""
+        frame = QFrame()
+        frame.setObjectName("toolbar")
+        grid = QGridLayout(frame)
+        grid.setContentsMargins(12, 10, 12, 10)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
+        columns = 4
+        for index, btn in enumerate(buttons):
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding,
+                              QSizePolicy.Policy.Fixed)
+            btn.setMinimumWidth(0)
+            grid.addWidget(btn, index // columns, index % columns)
+        for column in range(columns):
+            grid.setColumnStretch(column, 1)
+        return frame
 
     @staticmethod
     def _size_button_column(holder, scroll, buttons):
@@ -3977,12 +4057,12 @@ class MainWindow(QMainWindow):
         self.remove_account_btn.clicked.connect(self._remove_selected_account)
         self.orphan_btn.clicked.connect(self._orphans_dialog)
         self.refresh_accounts_btn.clicked.connect(self._refresh_all_with_about)
-        layout.addWidget(self._button_column([
+        outer.addLayout(layout, 1)
+        outer.addWidget(self._action_toolbar([
             self.add_account_btn, self.add_crypt_btn, self.mount_btn,
             self.unmount_btn, self.open_btn, self.share_btn,
             self.unshare_btn, self.trash_btn, self.remove_account_btn,
             self.orphan_btn, self.refresh_accounts_btn]))
-        outer.addLayout(layout, 1)
         return tab
 
     def _filter_account_cards(self, text: str):
@@ -4010,7 +4090,7 @@ class MainWindow(QMainWindow):
         return last
 
     def _account_card(self, acc) -> QWidget:
-        """1.1.1 account card: real data only.
+        """1.1.2 account card: real data only.
 
         Provider icon, name, mounted pill, storage bar with percent
         (only when the provider reported a total), last sync from
@@ -4161,6 +4241,8 @@ class MainWindow(QMainWindow):
         """
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         self.files_intro = QLabel()
         self.files_intro.setWordWrap(True)
         layout.addWidget(self.files_intro)
@@ -4569,7 +4651,9 @@ class MainWindow(QMainWindow):
 
     def _build_sync_tab(self) -> QWidget:
         tab = QWidget()
-        layout = QHBoxLayout(tab)
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         self.sync_list = QListWidget()
         self.sync_list.setWordWrap(True)
         self.sync_list.setMinimumWidth(380)
@@ -4588,14 +4672,17 @@ class MainWindow(QMainWindow):
         self.backups_btn.clicked.connect(self._backups_selected)
         self.remove_sync_btn.clicked.connect(self._remove_selected_sync_folder)
         self.refresh_sync_btn.clicked.connect(self.refresh)
-        layout.addWidget(self._button_column([
+        layout.addWidget(self._action_toolbar([
             self.add_sync_btn, self.preview_btn, self.sync_now_btn,
-            self.backups_btn, self.remove_sync_btn, self.refresh_sync_btn]))
+            self.backups_btn, self.remove_sync_btn,
+            self.refresh_sync_btn]))
         return tab
 
     def _build_activity_tab(self) -> QWidget:
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         self.activity_tabs = QTabWidget()
         activity_page = QWidget()
         activity_layout = QVBoxLayout(activity_page)
