@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ZsSync">
+  <title>ZsSync</title>
+  <defs>
+    <linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2fa8a0"/>
+      <stop offset="1" stop-color="#1b6fb8"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#cloud)" d="M38 96a24 24 0 0 1-4-47.6A34 34 0 0 1 99 40a26 26 0 0 1-5 51.3c-2 .5-4 .7-6 .7H38z"/>
+  <path fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"
+        d="M46 62h34M72 50l12 12-12 12"/>
+  <path fill="none" stroke="#d9f4f1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"
+        d="M84 82H52M62 72L50 82l12 10" opacity="0.95"/>
+</svg>

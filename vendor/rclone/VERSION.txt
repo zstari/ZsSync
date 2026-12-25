@@ -1,0 +1,7 @@
+rclone v1.76.1 (linux/amd64), bundled with ZsSync 0.5.2
+Source: https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-linux-amd64.zip
+Zip SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+Binary SHA256: 61cf690cecc327eb3d9cfa0fcb2555f1a068c580ab59ae2bbd87f15ddd9c2192
+Licence: MIT (see LICENSE in this folder)
+Upstream: https://rclone.org/ — ZsSync always uses this bundled copy,
+never the (possibly much older) system rclone.

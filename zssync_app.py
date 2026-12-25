@@ -1,0 +1,6616 @@
+#!/usr/bin/env python3
+"""ZsSync PyQt6 interface (1.0.1).
+
+All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
+only presents it. Every visible string comes from the core translation
+table via ``t()`` (Hungarian/English); a small built-in fallback table
+covers the 0.5.0 keys so the window stays readable even if it is ever
+paired with an older core. The window never freezes on network work
+(worker threads), only one instance runs, and a missing system tray
+(headless test) must not crash the app. Nothing is downloaded on its own:
+every transfer starts from an explicit user action here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import json
+import logging
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from PyQt6.QtCore import (QObject, QSize, Qt, QThread, QTimer, QUrl,
+                          pyqtSignal)
+from PyQt6.QtGui import (QAction, QDesktopServices, QFont, QIcon,
+                         QPixmap, QPixmapCache)
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
+    QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
+    QPushButton, QRadioButton, QScrollArea, QSpinBox, QSystemTrayIcon, QMenu,
+    QHeaderView, QSizePolicy, QTabWidget, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget, QWizard, QWizardPage,
+)
+
+import zssync_core as core
+
+try:  # written by the accounts/sync modules; UI must not crash without them
+    import zssync_accounts as accounts_mod
+except Exception:  # pragma: no cover - only during parallel development
+    accounts_mod = None  # type: ignore[assignment]
+try:
+    import zssync_sync as sync_mod
+except Exception:  # pragma: no cover
+    sync_mod = None  # type: ignore[assignment]
+try:  # 1.0.0 feature modules; UI degrades honestly without them
+    import zssync_update as update_mod
+except Exception:  # pragma: no cover
+    update_mod = None  # type: ignore[assignment]
+try:
+    import zssync_trash as trash_mod
+except Exception:  # pragma: no cover
+    trash_mod = None  # type: ignore[assignment]
+try:
+    import zssync_pinned_refresh as pinned_refresh_mod
+except Exception:  # pragma: no cover
+    pinned_refresh_mod = None  # type: ignore[assignment]
+try:
+    import zssync_sleep as sleep_mod
+except Exception:  # pragma: no cover
+    sleep_mod = None  # type: ignore[assignment]
+
+log = logging.getLogger("zssync")
+
+PROVIDER_IDS = ("drive", "onedrive", "mega", "box")
+_PROVIDER_FALLBACK_LABELS = {
+    "drive": "Google Drive", "onedrive": "OneDrive", "mega": "MEGA",
+    "box": "Box", "crypt": "Crypt",
+}
+
+# Fallback texts for the 0.5.0 keys (used only when core.tr() has no entry,
+# i.e. core.tr returns the key itself). The core table always wins.
+_FALLBACK: dict[str, dict[str, str]] = {
+    "hu": {
+        "window_title2": "ZsSync",
+        "tab_accounts": "Fiókok", "tab_files": "Fájlok", "tab_sync_folders": "Szinkronmappák",
+        "tab_activity": "Tevékenység", "tab_conflicts": "Ütközések",
+        "btn_add_account": "Fiók hozzáadása",
+        "btn_remove_account": "Fiók eltávolítása",
+        "btn_add_sync_folder": "Szinkronmappa hozzáadása",
+        "btn_sync_now": "Szinkronizálás most", "btn_preview": "Előnézet",
+        "btn_approve_sync": "Jóváhagyom, indulhat a szinkron",
+        "btn_pin": "Mindig elérhető legyen", "btn_free_space": "Hely felszabadítása",
+        "btn_share_link": "Megosztási link kérése", "btn_open_web": "Megnyitás a weben",
+        "btn_refresh": "Frissítés",
+        "btn_resolve_keep_original": "Az eredeti maradjon",
+        "btn_resolve_keep_conflict": "Az ütközésmásolat maradjon",
+        "btn_restore": "Visszaállítás", "btn_add_crypt": "Titkosított mappa hozzáadása",
+        "btn_wizard": "Varázsló", "btn_trash": "Kuka", "btn_backups": "Biztonsági másolatok",
+        "btn_remove_sync_folder": "Szinkronmappa eltávolítása",
+        "btn_browse": "Tallózás…", "btn_retry": "Újrapróbálom",
+        "provider_label": "Szolgáltató:", "account_label_label": "Fiók neve:",
+        "storage_label": "Tárhely:", "storage_used_free": "{used} / {total}, szabad: {free}",
+        "sync_folder_local": "Helyi mappa:", "sync_folder_remote": "Távoli mappa:",
+        "sync_folder_last": "Utolsó szinkron: {when}", "sync_folder_never": "még nem szinkronizált",
+        "activity_empty": "Még nincs tevékenység.",
+        "conflicts_empty": "Nincs ütközés. 🎉",
+        "conflict_item": "{original} ↔ {conflict}",
+        "wizard_provider_title": "Szolgáltató választása",
+        "wizard_provider_intro": "Válaszd ki, melyik felhőszolgáltatót csatlakoztatod. Több fiókod is lehet, akár ugyanattól a szolgáltatótól.",
+        "wizard_credentials_title": "Bejelentkezési adatok",
+        "wizard_connect_title": "Csatlakozás",
+        "wizard_done_title": "Kész",
+        "wizard_first_intro": "Üdv a ZsSyncben! A fájljaid a fájlkezelő oldalsávjában jelennek meg, és csak megnyitásra töltődnek le – magától semmi nem töltődik le.",
+        "mega_user": "MEGA e-mail cím:", "mega_password": "MEGA jelszó:",
+        "mega_2fa": "Kétlépcsős kód (ha van):",
+        "mega_hint": "A MEGA jelszavad csak a ZsSync saját, csak általad olvasható beállításfájljába kerül, obfuszkált (nem valódi titkosítású, csak elfedett) formában, naplóba soha.",
+        "onedrive_hint": "A bejelentkezés a böngészőben történik, a Microsoft saját oldalán. Bejelentkezés után a program meghajtót választ – ha több meghajtód van, ellenőrizd a csatolt mappát.",
+        "box_hint": "A bejelentkezés a böngészőben történik, a Box saját oldalán. A ZsSync a jelszavadat soha nem látja.",
+        "crypt_title": "Titkosított mappa",
+        "crypt_warning": "Figyelem: a titkosított mappa jelszavát senki nem tudja visszaállítani. Ha elfelejted, a benne lévő fájlok végleg elérhetetlenné válnak. Írd fel a jelszót biztonságos helyre!",
+        "crypt_password": "Titkosítási jelszó (legalább 12 karakter):",
+        "crypt_password2": "Só (opcionális, NEM jelszó-megerősítés):",
+        "crypt_confirm_checkbox": "Megértettem: a jelszó elvesztésekor a fájlok nem állíthatók vissza, és felírtam a jelszót.",
+        "crypt_vault_path": "Titkosított mappa neve a felhőben:",
+        "crypt_base_account": "Alapfiók:",
+        "pin_done": "Kitűzve, offline is elérhető lesz.",
+        "free_done": "A hely felszabadult ezen a gépen.",
+        "share_copied": "A megosztási link a vágólapra került:",
+        "share_link_label": "Melyik fájl vagy mappa linkjét kéred? (útvonal a fiókon belül, üres = gyökér)",
+        "notifications_label": "Értesítések hibáról és ütközésről",
+        "excludes_label": "Kizárási minták (soronként egy):",
+        "excludes_hint": "Ezek a fájlok/mappák nem szinkronizálódnak (pl. node_modules/**, *.tmp).",
+        "err_first_sync_approval": "Az első szinkron előtt nézd meg az előnézetet, és hagyd jóvá, mi történjen.",
+        "err_share_unsupported": "Ennél a szolgáltatónál a megosztási link a webes felületen kérhető.",
+        "err_trash_unsupported": "Ennél a szolgáltatónál a kuka a webes felületen érhető el.",
+        "err_crypt_confirm": "A titkosított mappa létrehozásához előbb jelöld be a megerősítő négyzetet.",
+        "err_crypt_password_short": "Az új titkosítási jelszó legalább 12 karakter legyen.",
+        "err_account_exists": "Ilyen nevű fiók már van. Válassz másik nevet.",
+        "err_sync_folder_overlap": "Ez a mappa átfed egy meglévő szinkronmappával.",
+        "err_sync_folder_inside_mount": "Szinkronmappa nem lehet egy csatolt felhőmappán belül.",
+        "err_sync_failed": "A szinkron nem sikerült. Ellenőrizd az internetkapcsolatot, majd próbáld újra. Részletek a naplóban: {log}",
+        "err_pin_failed": "A kitűzés nem sikerült. Ellenőrizd az internetkapcsolatot, majd próbáld újra.",
+        "err_unknown_path": "Ez az útvonal nem tartozik egyik ZsSync-fiókhoz sem: {path}",
+        "err_provider_unsupported": "Ez a szolgáltató nem támogatott.",
+        "info_pinned_offline": "A kitűzött fájlok internet nélkül is elérhetők.",
+        "info_versions_web": "A korábbi változatok a szolgáltató webes felületén állíthatók vissza; a ZsSync saját biztonsági másolatai helyben is visszaállíthatók.",
+        "info_trash_web": "A kuka tartalma ennél a szolgáltatónál a webes felületen nézhető meg és állítható vissza.",
+        "notify_error_title": "ZsSync – hiba",
+        "notify_conflict_title": "ZsSync – ütközés",
+        "notify_conflict_body": "{count} ütközés vár döntésre a ZsSyncben.",
+        "state_syncing": "Szinkronizálás folyamatban…",
+        "first_sync_preview_title": "Első szinkron előnézete",
+        "first_sync_preview_intro": "Az első szinkron előtt nézd át, mi fog történni. Csak jóváhagyás után indul el; törléskor biztonsági másolat készül.",
+        "accounts_empty": "Még nincs fiók. Kattints a „Fiók hozzáadása” gombra.",
+        "sync_folders_empty": "Még nincs szinkronmappa. Adj hozzá egy helyi mappát, és kétirányban szinkronizáljuk a felhővel.",
+        "trash_title": "Kuka", "trash_empty": "A kuka üres.",
+        "backups_title": "Biztonsági másolatok",
+        "backups_empty": "Nincs biztonsági másolat ehhez a mappához.",
+        "add_sync_folder_title": "Szinkronmappa hozzáadása",
+        "preview_title": "Szinkron előnézete",
+        "preview_empty": "Nincs teendő: minden naprakész.",
+        "sync_done": "A szinkron kész.",
+        "remove_account_confirm": "Biztosan eltávolítod ezt a fiókot: {label}? A csatolás leáll és a bejelentkezési adat törlődik erről a gépről. A felhőben lévő fájlok és a kitűzött másolatok megmaradnak.",
+        "remove_sync_folder_confirm": "Biztosan eltávolítod ezt a szinkronmappát? A helyi és a felhőben lévő fájlok megmaradnak, csak a szinkron áll le.",
+        "crypt_label": "Titkosított mappa neve:",
+        "wizard_label_hint": "Ez a név jelenik meg a fájlkezelő oldalsávjában.",
+        "state_summary": "{mounted} csatolva, {total} fiók összesen",
+        "conflicts_intro": "Ütközéskor mindkét változat megmarad. Válaszd ki, melyik legyen az eredeti; a másik biztonsági másolatba kerül, nem törlődik.",
+    },
+    "en": {
+        "window_title2": "ZsSync",
+        "tab_accounts": "Accounts", "tab_files": "Files", "tab_sync_folders": "Sync folders",
+        "tab_activity": "Activity", "tab_conflicts": "Conflicts",
+        "btn_add_account": "Add account", "btn_remove_account": "Remove account",
+        "btn_add_sync_folder": "Add sync folder", "btn_sync_now": "Sync now",
+        "btn_preview": "Preview", "btn_approve_sync": "Approve and start sync",
+        "btn_pin": "Always keep on this device", "btn_free_space": "Free up space",
+        "btn_share_link": "Get sharing link", "btn_open_web": "Open on the web",
+        "btn_refresh": "Refresh",
+        "btn_resolve_keep_original": "Keep the original",
+        "btn_resolve_keep_conflict": "Keep the conflict copy",
+        "btn_restore": "Restore", "btn_add_crypt": "Add encrypted folder",
+        "btn_wizard": "Wizard", "btn_trash": "Trash", "btn_backups": "Backups",
+        "btn_remove_sync_folder": "Remove sync folder",
+        "btn_browse": "Browse…", "btn_retry": "Try again",
+        "provider_label": "Provider:", "account_label_label": "Account name:",
+        "storage_label": "Storage:", "storage_used_free": "{used} / {total}, free: {free}",
+        "sync_folder_local": "Local folder:", "sync_folder_remote": "Remote folder:",
+        "sync_folder_last": "Last sync: {when}", "sync_folder_never": "never synced yet",
+        "activity_empty": "No activity yet.",
+        "conflicts_empty": "No conflicts. 🎉",
+        "conflict_item": "{original} ↔ {conflict}",
+        "wizard_provider_title": "Choose a provider",
+        "wizard_provider_intro": "Choose which cloud provider to connect. You can have several accounts, even with the same provider.",
+        "wizard_credentials_title": "Sign-in details",
+        "wizard_connect_title": "Connecting", "wizard_done_title": "Done",
+        "wizard_first_intro": "Welcome to ZsSync! Your files appear in the file manager sidebar and download only when opened – nothing downloads on its own.",
+        "mega_user": "MEGA e-mail address:", "mega_password": "MEGA password:",
+        "mega_2fa": "Two-factor code (if any):",
+        "mega_hint": "Your MEGA password goes only into ZsSync's own owner-only config file, in obscured form, never into a log.",
+        "onedrive_hint": "Sign-in happens in the browser, on Microsoft's own page. After sign-in the program picks a drive – if you have several drives, check the mounted folder.",
+        "box_hint": "Sign-in happens in the browser, on Box's own page. ZsSync never sees your password.",
+        "crypt_title": "Encrypted folder",
+        "crypt_warning": "Warning: nobody can recover the encrypted folder's password. If you forget it, the files inside become permanently inaccessible. Write the password down somewhere safe!",
+        "crypt_password": "Encryption password (at least 12 characters):",
+        "crypt_password2": "Salt (optional, NOT a password confirmation):",
+        "crypt_confirm_checkbox": "I understand: if the password is lost the files cannot be recovered, and I have written the password down.",
+        "crypt_vault_path": "Encrypted folder name in the cloud:",
+        "crypt_base_account": "Base account:",
+        "pin_done": "Pinned; it will be available offline.",
+        "free_done": "Space freed on this computer.",
+        "share_copied": "The sharing link was copied to the clipboard:",
+        "share_link_label": "Link for which file or folder? (path inside the account, empty = root)",
+        "notifications_label": "Notifications about errors and conflicts",
+        "excludes_label": "Exclusion patterns (one per line):",
+        "excludes_hint": "These files/folders are not synced (e.g. node_modules/**, *.tmp).",
+        "err_first_sync_approval": "Before the first sync, look at the preview and approve what will happen.",
+        "err_share_unsupported": "For this provider, sharing links are available on the web interface.",
+        "err_trash_unsupported": "For this provider, the trash is available on the web interface.",
+        "err_crypt_confirm": "Tick the confirmation checkbox before creating the encrypted folder.",
+        "err_crypt_password_short": "A new encryption password must be at least 12 characters.",
+        "err_account_exists": "An account with this name already exists. Choose another name.",
+        "err_sync_folder_overlap": "This folder overlaps an existing sync folder.",
+        "err_sync_folder_inside_mount": "A sync folder cannot be inside a mounted cloud folder.",
+        "err_sync_failed": "Sync failed. Check your internet connection and try again. Details in the log: {log}",
+        "err_pin_failed": "Pinning failed. Check your internet connection and try again.",
+        "err_unknown_path": "This path does not belong to any ZsSync account: {path}",
+        "err_provider_unsupported": "This provider is not supported.",
+        "info_pinned_offline": "Pinned files are available without internet.",
+        "info_versions_web": "Earlier versions can be restored on the provider's web interface; ZsSync's own backups can also be restored locally.",
+        "info_trash_web": "For this provider, trash contents can be viewed and restored on the web interface.",
+        "notify_error_title": "ZsSync – error",
+        "notify_conflict_title": "ZsSync – conflict",
+        "notify_conflict_body": "{count} conflict(s) are waiting for a decision in ZsSync.",
+        "state_syncing": "Syncing…",
+        "first_sync_preview_title": "First sync preview",
+        "first_sync_preview_intro": "Before the first sync, review what will happen. It starts only after your approval; deletions are backed up.",
+        "accounts_empty": "No accounts yet. Click “Add account”.",
+        "sync_folders_empty": "No sync folders yet. Add a local folder and we sync it both ways with the cloud.",
+        "trash_title": "Trash", "trash_empty": "The trash is empty.",
+        "backups_title": "Backups",
+        "backups_empty": "No backups for this folder.",
+        "add_sync_folder_title": "Add sync folder",
+        "preview_title": "Sync preview",
+        "preview_empty": "Nothing to do: everything is up to date.",
+        "sync_done": "Sync finished.",
+        "remove_account_confirm": "Remove this account: {label}? The mount will stop and the sign-in data will be deleted from this computer. Files in the cloud and pinned copies stay untouched.",
+        "remove_sync_folder_confirm": "Remove this sync folder? Local and cloud files stay; only syncing stops.",
+        "crypt_label": "Encrypted folder name:",
+        "wizard_label_hint": "This name appears in the file manager sidebar.",
+        "state_summary": "{mounted} mounted, {total} account(s) in total",
+        "conflicts_intro": "On conflict both versions are kept. Choose which becomes the original; the other moves to a backup, it is not deleted.",
+    },
+}
+
+
+# 0.5.9 safety texts owned by the app lane. They deliberately win over
+# core.tr(): the crypt "second password" wording, the public-by-default
+# share wording and the unshare wording were safety bugs, so no older
+# translation table may bring them back. Every key exists in both
+# languages (tests/test_security_app.py checks parity).
+_APP_TEXT: dict[str, dict[str, str]] = {
+    "hu": {
+        "crypt_password": "Titkosítási jelszó (legalább 12 karakter):",
+        "crypt_password_confirm": "Titkosítási jelszó újra (megerősítés, pontosan ugyanaz):",
+        "crypt_salt": "Só (opcionális, NEM jelszó-megerősítés):",
+        "crypt_salt_hint": "A só külön titok: ha megadod, a helyreállításhoz a jelszó mellett a sót is pontosan tudnod kell, ezért azt is írd fel külön. Nem a jelszó megismétlése, és nem lehet azonos a jelszóval. Ha nem vagy biztos benne, hagyd üresen.",
+        "crypt_obscured_hint": "A jelszó és a só ezen a gépen a ZsSync csak általad olvasható beállításfájljában, obfuszkált (elfedett, nem valódi titkosítású) formában tárolódik. Aki azt a fájlt megszerzi, a titkosított mappa kulcsát is megszerezheti, ezért a beállításfájlt kezeld titokként.",
+        "crypt_recovery_mode": "Meglévő titkosított mappa újracsatolása (régi jelszó/só is lehet)",
+        "crypt_weak_ack": "Megértettem: ez gyenge jelszó, mégis ezzel folytatom.",
+        "crypt_weak_warning": "Figyelem: ez gyenge jelszó (gyakori, kiszámítható vagy túl egyszerű). Erősebb, hosszú jelmondat ajánlott.",
+        "err_crypt_password_short": "Az új titkosítási jelszó legalább 12 karakter legyen.",
+        "err_crypt_password_mismatch": "A jelszó és a megerősítése nem egyezik. Írd be mindkettőt újra, pontosan ugyanúgy.",
+        "err_crypt_salt_equals_password": "A só nem lehet azonos a jelszóval. Adj meg másik sót, vagy hagyd üresen a sómezőt.",
+        "err_crypt_weak_unconfirmed": "Gyenge jelszót csak a külön megerősítő négyzet bejelölésével fogadok el.",
+        "share_default_restricted_note": "Alapértelmezés a korlátozott megosztás. Nyilvános linket csak külön választással készítek.",
+        "unshare_confirm": "Biztosan visszavonod a megosztási linket ehhez: {path}? A link ezután nem működik. Fontos: akit korábban e-mailben meghívtál, annak a hozzáférése ezzel NEM szűnik meg; őket a szolgáltató webes felületén kell külön eltávolítani.",
+        "unshare_done": "A megosztási link visszavonva: {path}. Az e-mailben meghívottak hozzáférése megmaradhat; őket a szolgáltató webes felületén ellenőrizd és távolítsd el külön.",
+        "instance_lock_failed": "A ZsSync nem tudta zárolni a saját példányát, ezért biztonsági okból nem indul el (így nem futhat két példány egyszerre). Ellenőrizd, hogy a ZsSync adatmappája írható-e, majd próbáld újra.",
+        "duplicate_title": "Régi ZsSync példány / duplikált csatolás",
+        "duplicate_offer": "Azt találtam, hogy régi ZsSync példány vagy duplikált/árva csatolás fut:\n{items}\n\nLeállítsam ezeket? Csak a felsorolt folyamatokat állítom le (SIGTERM), fájlt nem törlök. Ha éppen feltöltés fut bennük, az megszakadhat, ezért csak akkor mondd igent, ha ez rendben van. A megmaradó csatolást utána újra ellenőrzöm.",
+        "duplicate_cleaned": "A régi példány/duplikált csatolás leállítva: {count} folyamat.",
+        "duplicate_remaining": "Nem minden régi folyamat állt le ({count} maradt). A duplikált csatolású fiókot nem csatolom újra, amíg ez fennáll.",
+        "duplicate_kept": "Rendben, nem nyúlok hozzájuk. A duplikált csatolású fiókot nem csatolom újra, amíg a duplikáció fennáll.",
+        "duplicate_gui_item": "régi ZsSync példány (PID {pid})",
+        "duplicate_mount_item": "duplikált csatolás: {remote} → {mount} (PID {pid})",
+        "orphan_mount_item": "árva csatolás ismeretlen fiókra: {remote} → {mount} (PID {pid})",
+        "sync_stopped_battery": "Az alacsony akkumulátortöltöttség miatt a futó automatikus szinkront leállítottam. Töltőre dugva folytatódik.",
+        "sync_stopped_sleep": "Alvás előtt a futó szinkront leállítottam, hogy ne szakadjon félbe ellenőrizetlenül. Ébredés után újra ellenőrizhető.",
+        "sleep_inhibitor_why": "ZsSync csatolások rendezett leállítása alvás előtt",
+        "sleep_preparing": "Alvás előkészítése: a csatolásokat rendezetten leállítom, ébredéskor újra csatolom.",
+        "sleep_unmount_failed": "Alvás előtt nem minden csatolást sikerült leállítani ({count} maradt), de az alvást nem akadályoztam meg. Ébredés után újra ellenőrzöm és csatolom őket.",
+        "sleep_dirty_pending": "Alvás előtt {count} fájl módosítása még nem töltődött fel. A gyorsítótárban biztonságban megmarad, ébredés és újracsatolás után feltöltődik.",
+        "sleep_remount_failed": "Ébredés után nem minden csatolást sikerült visszaállítani: {labels}. Újra megpróbálom, amikor a hálózat elérhető.",
+        "set_nemo_preview_title": "Szolgáltatói előnézet Nemóban (46. tétel)",
+        "set_custom_icon": "Szolgáltatói kis előnézeti kép beállítása ikonnak a csatolt mappában (custom-icon)",
+        "set_custom_icon_hint": "Csak a ZsSync csatolásaiban lévő képekre vonatkozik, a Fájlok fülön már lekért kis szolgáltatói előnézetből; teljes fájlt nem tölt le, és a helyi fájlok előnézetét nem érinti. Kikapcsoláskor a beállított ikon-metaadatokat eltávolítom.",
+        "set_thumbnailer": "Kísérleti saját thumbnailer bekapcsolása (alapból kikapcsolva)",
+        "set_thumbnailer_hint": "Figyelem: a thumbnailer MIME-típusonként az egész rendszerre szól. A segéd a csatolásokon kívül a rendszer előnézet-készítőjére bízza a munkát, de ez Nemóban még nincs bizonyítva, és a felhőmappák előnézet-tiltása miatt ott esetleg nem is hívódik meg. Csak akkor kapcsold be, ha ezt érted; kikapcsoláskor a regisztrációt eltávolítom.",
+        "set_thumbnailer_done": "A kísérleti thumbnailer beállítása kész. A Nemo újraindítása után derül ki, használja-e.",
+        "set_thumbnailer_failed": "A thumbnailer beállítását nem sikerült elvégezni; semmi nem változott a helyi előnézetekben.",
+        "about_license": "A ZsSync saját kódja MIT licencű. A felület PyQt6-ot használ (GPLv3, rendszerszintű függőség, nem része a csomagnak); a PyQt6-tal együtt terjesztett változatra a GPLv3 feltételei vonatkoznak. A becsomagolt rclone MIT licencű. Részletek a LICENSE fájlban.",
+    },
+    "en": {
+        "crypt_password": "Encryption password (at least 12 characters):",
+        "crypt_password_confirm": "Encryption password again (confirmation, exactly the same):",
+        "crypt_salt": "Salt (optional, NOT a password confirmation):",
+        "crypt_salt_hint": "The salt is a separate secret: if you set one, recovery needs the exact salt as well as the password, so write it down separately too. It is not a repeat of the password and must not equal it. If unsure, leave it empty.",
+        "crypt_obscured_hint": "On this computer the password and salt are stored in ZsSync's owner-only config file in obscured form (hidden, not real encryption). Anyone who obtains that file may obtain the encrypted folder's key, so treat the config file as a secret.",
+        "crypt_recovery_mode": "Reconnect an existing encrypted folder (an older password/salt is allowed)",
+        "crypt_weak_ack": "I understand this is a weak password and want to continue anyway.",
+        "crypt_weak_warning": "Warning: this is a weak password (common, predictable or too simple). A stronger, long passphrase is recommended.",
+        "err_crypt_password_short": "A new encryption password must be at least 12 characters.",
+        "err_crypt_password_mismatch": "The password and its confirmation do not match. Type both again, exactly the same.",
+        "err_crypt_salt_equals_password": "The salt must not equal the password. Choose a different salt or leave the salt field empty.",
+        "err_crypt_weak_unconfirmed": "A weak password is accepted only with the separate confirmation checkbox ticked.",
+        "share_default_restricted_note": "Restricted sharing is the default. A public link is created only if you choose it explicitly.",
+        "unshare_confirm": "Revoke the sharing link for {path}? The link will stop working. Important: people you previously invited by e-mail do NOT lose access this way; remove them separately on the provider's web interface.",
+        "unshare_done": "Sharing link revoked: {path}. People invited by e-mail may keep access; check and remove them separately on the provider's web interface.",
+        "instance_lock_failed": "ZsSync could not lock its own instance, so it will not start (this prevents two instances running at once). Check that ZsSync's data folder is writable, then try again.",
+        "duplicate_title": "Old ZsSync instance / duplicate mount",
+        "duplicate_offer": "I found an old ZsSync instance or a duplicate/orphan mount running:\n{items}\n\nStop these? I stop only the listed processes (SIGTERM) and delete no files. If an upload is running in them it may be interrupted, so say yes only if that is acceptable. I re-check the remaining mounts afterwards.",
+        "duplicate_cleaned": "Old instance/duplicate mount stopped: {count} process(es).",
+        "duplicate_remaining": "Not every old process stopped ({count} remain). I will not remount the duplicated account while this persists.",
+        "duplicate_kept": "OK, I will not touch them. I will not remount the duplicated account while the duplication persists.",
+        "duplicate_gui_item": "old ZsSync instance (PID {pid})",
+        "duplicate_mount_item": "duplicate mount: {remote} → {mount} (PID {pid})",
+        "orphan_mount_item": "orphan mount for an unknown account: {remote} → {mount} (PID {pid})",
+        "sync_stopped_battery": "I stopped the running automatic sync because the battery is low. It resumes on charger.",
+        "sync_stopped_sleep": "I stopped the running sync before sleep so it is not interrupted unchecked. It can be re-checked after wake.",
+        "sleep_inhibitor_why": "Orderly ZsSync mount shutdown before sleep",
+        "sleep_preparing": "Preparing for sleep: stopping mounts in an orderly way and remounting them after wake.",
+        "sleep_unmount_failed": "Not every mount could be stopped before sleep ({count} remained), but I did not block sleep. I will re-check and remount them after wake.",
+        "sleep_dirty_pending": "Changes to {count} file(s) had not uploaded before sleep. They stay safe in the cache and upload after wake and remount.",
+        "sleep_remount_failed": "Not every mount could be restored after wake: {labels}. I will retry when the network is available.",
+        "set_nemo_preview_title": "Provider previews in Nemo (item 46)",
+        "set_custom_icon": "Set the provider's small preview as the icon in the mounted folder (custom-icon)",
+        "set_custom_icon_hint": "Applies only to pictures inside ZsSync mounts, using the small provider preview already fetched in the Files tab; it downloads no whole file and does not touch local-file previews. Turning it off removes the icon metadata I set.",
+        "set_thumbnailer": "Enable the experimental own thumbnailer (off by default)",
+        "set_thumbnailer_hint": "Warning: a thumbnailer applies system-wide per MIME type. The helper delegates outside mounts to the system preview maker, but this is not yet proven in Nemo, and the cloud folders' thumbnail opt-out may mean it is never called there. Enable it only if you understand this; turning it off removes the registration.",
+        "set_thumbnailer_done": "Experimental thumbnailer setting done. Restart Nemo to see whether it uses it.",
+        "set_thumbnailer_failed": "The thumbnailer setting could not be completed; local previews are unchanged.",
+        "about_license": "ZsSync's own code is MIT-licensed. The interface uses PyQt6 (GPLv3, a system dependency, not part of the package); a version distributed together with PyQt6 is subject to the GPLv3 terms. The bundled rclone is MIT-licensed. See the LICENSE file.",
+    },
+}
+
+
+def t(lang: str, key: str, **fmt) -> str:
+    """Translate via core.tr, falling back to the built-in 0.5.0 table.
+
+    App-owned safety texts (_APP_TEXT) win over every other table.
+    """
+    text = _APP_TEXT.get(lang, {}).get(key) or _APP_TEXT["en"].get(key)
+    if text is None:
+        text = core.tr(lang, key)
+    if text == key:
+        text = _FALLBACK.get(lang, {}).get(key) or _FALLBACK["en"].get(key) or key
+    if fmt:
+        try:
+            text = text.format(**fmt)
+        except (KeyError, IndexError, ValueError):
+            pass
+    # Never show a raw {placeholder} to the user if a caller (or a backend
+    # error) did not supply that value.
+    if "{" in text:
+        import re
+        text = re.sub(r"\s*\{\w+\}", "", text)
+    return text
+
+
+def ask_yes_no(parent, title: str, text: str, default_no: bool = False) -> bool:
+    """Yes/No question with buttons in the UI language (item 36).
+
+    ask_yes_no() shows Qt's untranslated "Yes"/"No" on a
+    Hungarian UI because no Qt translation catalogue is loaded.
+    """
+    lang = None
+    widget = parent
+    while widget is not None and lang is None:
+        lang = getattr(widget, "lang", None)
+        widget = widget.parent() if hasattr(widget, "parent") else None
+    lang = lang or "en"
+    box = QMessageBox(QMessageBox.Icon.Question, title, text,
+                      QMessageBox.StandardButton.NoButton, parent)
+    yes = box.addButton(t(lang, "btn_yes"),
+                        QMessageBox.ButtonRole.YesRole)
+    no = box.addButton(t(lang, "btn_no"),
+                       QMessageBox.ButtonRole.NoRole)
+    box.setDefaultButton(no if default_no else yes)
+    box.exec()
+    return box.clickedButton() is yes
+
+
+
+def ask_yes_no_cancel(parent, lang: str, title: str, text: str):
+    """Yes/No/Cancel with localised buttons; None means cancel."""
+    box = QMessageBox(QMessageBox.Icon.Question, title, text,
+                      QMessageBox.StandardButton.NoButton, parent)
+    yes = box.addButton(t(lang, "btn_yes"), QMessageBox.ButtonRole.YesRole)
+    no = box.addButton(t(lang, "btn_no"), QMessageBox.ButtonRole.NoRole)
+    box.addButton(t(lang, "btn_cancel"),
+                  QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(no)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is yes:
+        return True
+    if clicked is no:
+        return False
+    return None
+
+# ---------------------------------------------------------------------------
+# Readable type + windows that fit the screen (0.5.2, kept in 0.5.3).
+#
+# Live report: the letters are far too
+# small) and clipped buttons/text. Root cause: Qt does not read
+# Cinnamon's text-scaling-factor (1.2 on his machine) or the system
+# font size the way GTK does, so the app rendered at Qt's small
+# default while every native app was larger. Fix: read the desktop
+# setting ourselves and apply it, with an 11pt floor so the default
+# is readable even at scale 1.0.
+# ---------------------------------------------------------------------------
+
+def _gsettings_get(schema: str, key: str) -> str | None:
+    exe = shutil.which("gsettings")
+    if not exe:
+        return None
+    try:
+        res = subprocess.run([exe, "get", schema, key],
+                             capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    return res.stdout.strip().strip("'\"") or None
+
+
+def system_text_scale() -> float:
+    """Desktop text scaling (Cinnamon/GNOME), clamped to a sane range.
+
+    ZSSYNC_FONT_SCALE overrides it (tests/screenshots); an unreadable
+    or absurd value falls back to 1.0, never to tiny type.
+    """
+    raw = os.environ.get("ZSSYNC_FONT_SCALE")
+    if raw:
+        try:
+            return min(2.0, max(0.8, float(raw)))
+        except ValueError:
+            pass
+    for schema in ("org.cinnamon.desktop.interface",
+                   "org.gnome.desktop.interface"):
+        value = _gsettings_get(schema, "text-scaling-factor")
+        if value:
+            try:
+                scale = float(value)
+            except ValueError:
+                continue
+            if 0.5 <= scale <= 3.0:
+                return min(2.0, max(0.8, scale))
+    return 1.0
+
+
+def system_font_point_size() -> float | None:
+    """Point size from the desktop font-name (e.g. 'Ubuntu 11')."""
+    for schema in ("org.cinnamon.desktop.interface",
+                   "org.gnome.desktop.interface"):
+        value = _gsettings_get(schema, "font-name")
+        if value:
+            tail = value.rsplit(None, 1)[-1]
+            try:
+                size = float(tail)
+            except ValueError:
+                continue
+            if 6.0 <= size <= 32.0:
+                return size
+    return None
+
+
+def apply_system_font(app: QApplication) -> QFont:
+    """Apply desktop font size x text scale, with an 11pt floor."""
+    font = QFont(app.font())
+    base = system_font_point_size()
+    if base is None:
+        base = font.pointSizeF()
+    if base <= 0:
+        base = 11.0
+    target = min(22.0, max(11.0, base) * system_text_scale())
+    font.setPointSizeF(target)
+    app.setFont(font)
+    return font
+
+
+def fit_window(widget: QWidget, width: int, height: int,
+               parent: QWidget | None = None) -> None:
+    """Size a window to the wanted size, capped to the screen, centred.
+
+    Nothing may hang off the screen edge (the 0.5.1 clipping report):
+    the window is at most 94% of the available geometry and is
+    centred on its parent window when there is one, else the screen.
+    """
+    screen = None
+    if parent is not None:
+        screen = parent.screen()
+    if screen is None:
+        screen = widget.screen() or QApplication.primaryScreen()
+    if screen is None:
+        widget.resize(width, height)
+        return
+    avail = screen.availableGeometry()
+    # A generous minimum must never push the window off a smaller
+    # screen (item 9): cap the minimum to the available area too.
+    widget.setMinimumSize(
+        min(widget.minimumWidth(), max(320, avail.width())),
+        min(widget.minimumHeight(), max(280, avail.height())))
+    w = min(width, max(320, int(avail.width() * 0.94)))
+    h = min(height, max(280, int(avail.height() * 0.94)))
+    widget.resize(w, h)
+    if parent is not None and parent.isVisible():
+        centre = parent.frameGeometry().center()
+    else:
+        centre = avail.center()
+    frame = widget.frameGeometry()
+    frame.moveCenter(centre)
+    # Keep the whole frame inside the available area.
+    x = min(max(frame.x(), avail.x()), avail.x() + avail.width() - w)
+    y = min(max(frame.y(), avail.y()), avail.y() + avail.height() - h)
+    widget.move(max(avail.x(), x), max(avail.y(), y))
+
+
+def find_assets_dir() -> Path | None:
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "assets",
+        Path.home() / ".local" / "lib" / "zssync" / "assets",
+        Path("/usr/lib/zssync/assets"),
+        Path("/usr/share/zssync/assets"),
+    ]
+    for cand in candidates:
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def find_icon() -> Path | None:
+    """ZsSync's own icon file, PNG first (item 15).
+
+    Qt renders SVG tray icons only with the QtSvg plugin; without it
+    the tray/notification showed a generic gear/lightbulb. PNG sizes
+    ship in assets/, so the icon is ours in every state.
+    """
+    icon = core.find_app_icon()
+    if icon is not None:
+        return icon
+    assets = find_assets_dir()
+    if assets is not None and (assets / "zssync.svg").exists():
+        return assets / "zssync.svg"
+    here = Path(__file__).resolve().parent
+    cand = here / "zssync.svg"
+    return cand if cand.exists() else None
+
+
+def app_qicon() -> QIcon:
+    """ZsSync icon: theme name first, shipped PNGs as fallback.
+
+    Cinnamon's tray (StatusNotifier) resolves the icon by theme
+    name; a QIcon built only from files can fall back to a generic
+    gear there (item 30, live 0.5.5) even though notifications
+    showed the right icon. ``zssync`` is installed into the hicolor
+    theme by the .deb and by install_app_icons() at startup.
+    """
+    themed = QIcon.fromTheme("zssync")
+    if not themed.isNull():
+        return themed
+    icon = QIcon()
+    assets = find_assets_dir()
+    if assets is not None:
+        for size in (16, 22, 24, 32, 48, 64, 128, 256):
+            cand = assets / f"zssync-{size}.png"
+            if cand.is_file():
+                icon.addFile(str(cand))
+    if icon.isNull():
+        single = find_icon()
+        if single is not None:
+            icon = QIcon(str(single))
+    return icon
+
+
+def state_qicon(state: str) -> QIcon:
+    """Tray icon for a state: app icon, or emblem variant on error."""
+    assets = find_assets_dir()
+    if state in ("error", "sync"):
+        themed = QIcon.fromTheme(f"emblem-zssync-{state}")
+        if not themed.isNull():
+            return themed
+        if assets is not None:
+            cand = assets / f"emblem-zssync-{state}-48.png"
+            if cand.is_file():
+                return QIcon(str(cand))
+    return app_qicon()
+
+
+def launcher_path() -> str:
+    """Command for the autostart entry (may contain a space)."""
+    for cand in (Path.home() / ".local" / "bin" / "zssync", Path("/usr/bin/zssync")):
+        if cand.exists():
+            return str(cand)
+    return f"{sys.executable} {Path(__file__).resolve().with_name('zssync.py')}"
+
+
+def nemo_exec_path() -> str:
+    """Single executable path for Nemo actions (no arguments)."""
+    for cand in (Path.home() / ".local" / "bin" / "zssync", Path("/usr/bin/zssync")):
+        if cand.exists():
+            return str(cand)
+    return str(Path(__file__).resolve().with_name("zssync.py"))
+
+
+def provider_label(lang: str, provider: str) -> str:
+    if accounts_mod is not None:
+        info = getattr(accounts_mod, "PROVIDERS", {}).get(provider) or {}
+        label = info.get("label")
+        if isinstance(label, dict):
+            return label.get(lang) or label.get("en") or provider
+        if isinstance(label, str) and label:
+            return label
+    if provider == "crypt":
+        return t(lang, "crypt_title")
+    return _PROVIDER_FALLBACK_LABELS.get(provider, provider)
+
+
+def provider_info(provider: str) -> dict:
+    if accounts_mod is not None:
+        return dict(getattr(accounts_mod, "PROVIDERS", {}).get(provider) or {})
+    return {}
+
+
+def account_mount_path(account) -> Path:
+    mount = getattr(account, "mount_path", None)
+    if mount is not None:
+        return Path(mount)
+    return Path(getattr(account, "mount_point", "") or Path.home())
+
+
+def format_ts(ts) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
+    except (TypeError, ValueError, OSError):
+        return str(ts or "")
+
+
+def format_about(lang: str, about: dict | None) -> str:
+    if not about:
+        return ""
+    try:
+        used = core.human_size(int(about.get("used") or 0))
+        total = about.get("total")
+        free = about.get("free")
+        if total:
+            free_text = core.human_size(int(free)) if free is not None else "?"
+            return t(lang, "storage_used_free", used=used,
+                     total=core.human_size(int(total)), free=free_text)
+        return f"{t(lang, 'storage_label')} {used}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def read_activity_entries(paths, limit: int = 200) -> list[dict]:
+    reader = getattr(core, "read_activity", None)
+    if callable(reader):
+        try:
+            return list(reader(paths, limit=limit))
+        except TypeError:
+            return list(reader(paths))
+    activity_file = getattr(paths, "activity_file", None) or (
+        Path(paths.config_dir) / "activity.jsonl")
+    entries: list[dict] = []
+    try:
+        lines = Path(activity_file).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            entries.append(item)
+    return list(reversed(entries[-limit:]))
+
+
+# ---------------------------------------------------------------------------
+# Environment helpers (battery / network / wake / auto-sync decisions).
+# Pure and injectable so they are unit-testable without hardware; the
+# window only polls them on a slow timer (resource-friendly).
+# ---------------------------------------------------------------------------
+
+def read_battery_sysfs(root: Path | str = "/sys/class/power_supply") -> dict:
+    """{present, percent, charging} from sysfs; percent None if unknown."""
+    result = {"present": False, "percent": None, "charging": False,
+              "source": "sysfs"}
+    base = Path(root)
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        return result
+    ac_online = False
+    for entry in entries:
+        try:
+            kind = (entry / "type").read_text(
+                encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if kind == "Mains":
+            try:
+                ac_online = (entry / "online").read_text(
+                    encoding="utf-8", errors="replace").strip() == "1"
+            except OSError:
+                pass
+        elif kind == "Battery":
+            result["present"] = True
+            try:
+                result["percent"] = int((entry / "capacity").read_text(
+                    encoding="utf-8", errors="replace").strip())
+            except (OSError, ValueError):
+                pass
+            try:
+                status = (entry / "status").read_text(
+                    encoding="utf-8", errors="replace").strip()
+            except OSError:
+                status = ""
+            if status in ("Charging", "Full"):
+                result["charging"] = True
+    if ac_online:
+        result["charging"] = True
+    return result
+
+
+def parse_upower_properties(props: dict) -> dict:
+    """UPower DisplayDevice properties -> battery dict.
+
+    State: 1=charging, 2=discharging, 3=empty, 4=fully charged,
+    5=pending charge, 6=pending discharge.
+    """
+    percent = props.get("Percentage")
+    state = props.get("State")
+    return {"present": bool(props.get("IsPresent", percent is not None)),
+            "percent": int(percent) if isinstance(percent, (int, float))
+            else None,
+            "charging": state in (1, 4, 5), "source": "upower"}
+
+
+def read_battery_upower() -> dict | None:
+    """Battery via UPower DBus if available, else None (sysfs fallback)."""
+    try:
+        from PyQt6.QtDBus import QDBusConnection, QDBusInterface
+    except Exception:
+        return None
+    try:
+        bus = QDBusConnection.systemBus()
+        if not bus.isConnected():
+            return None
+        iface = QDBusInterface(
+            "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/DisplayDevice",
+            "org.freedesktop.DBus.Properties", bus)
+        if not iface.isValid():
+            return None
+        iface.setTimeout(2000)
+        reply = iface.call("GetAll", "org.freedesktop.UPower.Device")
+        args = reply.arguments()
+        if not args or not isinstance(args[0], dict):
+            return None
+        props = {k: (v.variant() if hasattr(v, "variant") else v)
+                 for k, v in args[0].items()}
+        battery = parse_upower_properties(props)
+        return battery if battery["present"] else None
+    except Exception:
+        log.debug("UPower read failed", exc_info=True)
+        return None
+
+
+def read_battery() -> dict:
+    return read_battery_upower() or read_battery_sysfs()
+
+
+def battery_pauses_auto(settings, battery: dict) -> bool:
+    """True when automatic work must pause for the battery."""
+    if not getattr(settings, "battery_pause", True):
+        return False
+    if not battery.get("present") or battery.get("charging"):
+        return False
+    percent = battery.get("percent")
+    if percent is None:
+        return False
+    return percent < int(getattr(settings, "battery_threshold_percent", 20))
+
+
+def network_online(root: Path | str = "/sys/class/net") -> bool:
+    """Any non-loopback interface up with carrier (no ping, no traffic)."""
+    base = Path(root)
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        return True  # cannot tell: do not block automatic work
+    saw_interface = False
+    for entry in entries:
+        if entry.name == "lo":
+            continue
+        saw_interface = True
+        try:
+            operstate = (entry / "operstate").read_text(
+                encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if operstate == "up":
+            try:
+                carrier = (entry / "carrier").read_text(
+                    encoding="utf-8", errors="replace").strip()
+            except OSError:
+                carrier = "1"
+            if carrier == "1":
+                return True
+    return not saw_interface
+
+
+def detect_time_jump(prev_wall: float, prev_mono: float,
+                     wall: float, mono: float,
+                     threshold: float = 120.0) -> bool:
+    """Wall clock jumped ahead of monotonic: sleep/wake or clock change."""
+    return (wall - prev_wall) - (mono - prev_mono) > threshold
+
+
+def backoff_delay(failures: int, base: float = 300.0,
+                  cap: float = 3600.0) -> float:
+    """Exponential retry delay: 5, 10, 20, ... minutes, capped."""
+    if failures <= 0:
+        return base
+    return min(cap, base * (2 ** min(failures - 1, 10)))
+
+
+def auto_sync_due(folder, now: float, interval_minutes: int, *,
+                  local_changed: bool | None = None,
+                  next_retry: float = 0.0) -> bool:
+    """Whether automatic sync may run for this folder now.
+
+    Never for first/recovery syncs (preview + approval first), never
+    before the backoff deadline, and only when the interval elapsed
+    or the local folder changed since the last successful sync.
+    """
+    if not getattr(folder, "first_sync_done", False):
+        return False
+    if getattr(folder, "needs_resync", False):
+        return False
+    if now < next_retry:
+        return False
+    last = getattr(folder, "last_sync", None)
+    if last is None:
+        return True
+    if local_changed:
+        # Local change: sync soon, but not in a tight loop.
+        return now - last >= 60
+    return now - last >= max(1, int(interval_minutes)) * 60
+
+
+def share_confirmation_level(relpath: str) -> str:
+    """'root' needs the extra strong confirmation, else 'normal'."""
+    return "root" if not str(relpath or "").strip().strip("/") else "normal"
+
+
+
+def release_unused_memory() -> None:
+    """Return freed heap pages to the OS (item 44).
+
+    Python/Qt keep freed arenas mapped, so RSS stays at its peak
+    (146 MB live) long after a big listing or emblem walk. A
+    periodic malloc_trim gives the pages back; best effort only.
+    """
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+def nemo_thumbnail_pref(runner=None, which=None) -> str:
+    """Nemo show-image-thumbnails: always|local-only|never|per-folder|unknown.
+
+    Read-only gsettings query with a short timeout; ZsSync never
+    writes the user's global setting.
+    """
+    which = which or shutil.which
+    gsettings = which("gsettings")
+    if not gsettings:
+        return "unknown"
+    runner = runner or core._default_runner
+    try:
+        res = runner([gsettings, "get", "org.nemo.preferences",
+                      "show-image-thumbnails"], timeout=3)
+    except Exception:
+        return "unknown"
+    if getattr(res, "returncode", 1) != 0:
+        return "unknown"
+    return core.parse_nemo_thumbnail_pref(res.stdout or "")
+
+
+def nemo_thumbnail_inherit(runner=None, which=None) -> bool:
+    """True when Nemo inherit-show-thumbnails is on (item 41).
+
+    Current Nemo has no "per-folder" enum value; with inheritance
+    on, the metadata::show-thumbnails=false ZsSync writes on cloud
+    folder roots also covers their subfolders.
+    """
+    which = which or shutil.which
+    gsettings = which("gsettings")
+    if not gsettings:
+        return False
+    runner = runner or core._default_runner
+    try:
+        res = runner([gsettings, "get", "org.nemo.preferences",
+                      "inherit-show-thumbnails"], timeout=3)
+    except Exception:
+        return False
+    return (getattr(res, "returncode", 1) == 0
+            and (res.stdout or "").strip() == "true")
+
+
+# ---------------------------------------------------------------------------
+# 0.5.9 audit fixes (app lane): crypt dialog validation, share defaults,
+# old-instance/duplicate-mount detection, Nemo provider previews.
+# Pure/injectable where possible so tests run without PyQt6/FUSE/Nemo.
+# ---------------------------------------------------------------------------
+
+CRYPT_MIN_PASSWORD = 12
+_CRYPT_COMMON = {
+    "12345678", "123456789", "1234567890", "123456789012", "password",
+    "password1", "password123", "jelszo", "jelszo123", "qwerty",
+    "qwerty123", "qwertz", "abc123", "abcd1234", "111111", "000000",
+    "iloveyou", "admin", "letmein", "welcome", "monkey", "dragon",
+    "football", "sunshine", "master", "shadow", "superman", "zssync",
+    "titkos", "titkos123", "kutyus", "cicuka",
+}
+
+
+def crypt_password_weak(password: str) -> bool:
+    """Heuristic weak-password check for the warning (audit 9).
+
+    Not a strength meter to trust blindly: it catches the common,
+    sequential, repeated and single-class passwords a vault must
+    never silently accept.
+    """
+    pw = str(password or "")
+    low = pw.casefold()
+    if low in _CRYPT_COMMON or any(
+            low == c or low.startswith(c) and low[len(c):].isdigit()
+            for c in _CRYPT_COMMON if len(c) >= 6):
+        return True
+    if len(set(pw)) <= 2 and pw:
+        return True
+    if pw.isdigit() or pw.isalpha() and len(pw) < 16:
+        return True
+    seq = "0123456789abcdefghijklmnopqrstuvwxyz"
+    if low in seq or low in seq[::-1]:
+        return True
+    classes = sum((any(ch.islower() for ch in pw),
+                   any(ch.isupper() for ch in pw),
+                   any(ch.isdigit() for ch in pw),
+                   any(not ch.isalnum() for ch in pw)))
+    return len(pw) < 16 and classes < 3
+
+
+def validate_crypt_fields(password: str, confirm: str, salt: str, *,
+                          recovery: bool = False,
+                          weak_ack: bool = False) -> str | None:
+    """Error key or None. ``salt`` is rclone password2, never a
+    confirmation (audit 9). Recovery of an existing vault may use an
+    older, shorter password and even salt == password (the old trap),
+    so those two rules relax only in explicit recovery mode; the
+    confirmation field must always match."""
+    if password != confirm:
+        return "err_crypt_password_mismatch"
+    if salt and salt == password and not recovery:
+        return "err_crypt_salt_equals_password"
+    if not recovery and len(password) < CRYPT_MIN_PASSWORD:
+        return "err_crypt_password_short"
+    if recovery and not password:
+        return "err_crypt_password_short"
+    if not recovery and crypt_password_weak(password) and not weak_ack:
+        return "err_crypt_weak_unconfirmed"
+    return None
+
+
+def default_share_mode(modes) -> str | None:
+    """Restricted by default (audit 25); if the provider cannot do
+    restricted, nothing is preselected -- the user must choose a
+    public mode explicitly instead of Enter creating a public link."""
+    modes = tuple(modes or ())
+    return "restricted" if "restricted" in modes else None
+
+
+def share_confirm_default_no(mode: str) -> bool:
+    """Public-link confirmations default to No (audit 25)."""
+    return str(mode or "").startswith("public")
+
+
+def _argv_basename(argv) -> str:
+    return Path(str(argv[0])).name if argv else ""
+
+
+def classify_process(pid: int, argv, *, own_pid: int | None = None,
+                     config_path: str | None = None) -> dict | None:
+    """Classify one process as ZsSync GUI / rclone mount / bisync.
+
+    Strict matching (entry point as an exact argument, our rclone
+    config or a zssync-* remote) so an editor with zssync_app.py open
+    or the user's own rclone is never mistaken for ZsSync.
+    """
+    argv = [str(a) for a in (argv or [])]
+    if not argv or pid == own_pid:
+        return None
+    base = _argv_basename(argv)
+    if base.startswith("python") or base == "zssync":
+        args = argv[1:]
+        entry = any(Path(a).name == "zssync.py" for a in args) \
+            or base == "zssync"
+        if entry and "--action" not in args \
+                and "--zssync-thumbnailer" not in args:
+            return {"pid": pid, "kind": "gui", "argv": argv}
+        return None
+    if base == "rclone" and len(argv) >= 4 and argv[1] in ("mount",
+                                                            "bisync"):
+        config = ""
+        for i, arg in enumerate(argv):
+            if arg == "--config" and i + 1 < len(argv):
+                config = argv[i + 1]
+            elif arg.startswith("--config="):
+                config = arg.split("=", 1)[1]
+        remote = argv[2].split(":", 1)[0] if ":" in argv[2] else ""
+        ours = (config_path and config == str(config_path)) or (
+            config.endswith("/zssync/rclone.conf")
+            or remote.startswith("zssync-"))
+        if not ours:
+            return None
+        return {"pid": pid, "kind": argv[1], "argv": argv,
+                "remote": remote, "source": argv[2],
+                "mount_point": argv[3] if argv[1] == "mount" else "",
+                "config": config}
+    return None
+
+
+def scan_zssync_processes(proc_root="/proc", *, uid: int | None = None,
+                          own_pid: int | None = None,
+                          config_path: str | None = None) -> list[dict]:
+    """Own ZsSync GUI/rclone processes from /proc (injectable root)."""
+    proc_root = Path(proc_root)
+    uid = os.getuid() if uid is None and hasattr(os, "getuid") else uid
+    own_pid = os.getpid() if own_pid is None else own_pid
+    found = []
+    try:
+        entries = sorted(proc_root.iterdir(), key=lambda e: e.name)
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == own_pid:
+            continue
+        try:
+            if uid is not None and entry.stat().st_uid != uid:
+                continue
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        argv = [a.decode("utf-8", "replace")
+                for a in raw.split(b"\0") if a]
+        item = classify_process(pid, argv, own_pid=own_pid,
+                                config_path=config_path)
+        if item:
+            found.append(item)
+    return found
+
+
+def find_duplicate_processes(processes, accounts) -> list[dict]:
+    """Old GUI + duplicate/orphan mounts worth offering to stop (45).
+
+    A single mount for a known account is normal and never flagged.
+    In a duplicate group the newest mount (highest PID) is kept and
+    the older ones are flagged; a mount whose remote/mount point
+    belongs to no known account is an orphan.
+    """
+    known_remotes, known_mounts = set(), set()
+    for acc in accounts or []:
+        remote = acc.get("remote") if isinstance(acc, dict) \
+            else getattr(acc, "remote", "")
+        mount = acc.get("mount_point") if isinstance(acc, dict) \
+            else str(account_mount_path(acc)) \
+            if not isinstance(acc, dict) else ""
+        if remote:
+            known_remotes.add(str(remote))
+        if mount:
+            known_mounts.add(str(mount))
+    flagged: list[dict] = []
+    mounts = [p for p in processes if p.get("kind") == "mount"]
+    for proc in processes:
+        if proc.get("kind") == "gui":
+            flagged.append({**proc, "flag": "old_gui"})
+    groups: dict[str, list[dict]] = {}
+    for proc in mounts:
+        groups.setdefault(str(proc.get("mount_point") or ""), []).append(proc)
+        groups.setdefault("remote:" + str(proc.get("remote") or ""),
+                          []).append(proc)
+    duplicate_pids = set()
+    seen_groups = set()
+    for key, group in groups.items():
+        pids = tuple(sorted(p["pid"] for p in group))
+        if len(pids) < 2 or pids in seen_groups:
+            continue
+        seen_groups.add(pids)
+        for proc in sorted(group, key=lambda p: p["pid"])[:-1]:
+            duplicate_pids.add(proc["pid"])
+    for proc in mounts:
+        if proc["pid"] in duplicate_pids:
+            flagged.append({**proc, "flag": "duplicate_mount"})
+        elif known_remotes or known_mounts:
+            if str(proc.get("remote") or "") not in known_remotes \
+                    and str(proc.get("mount_point") or "") \
+                    not in known_mounts:
+                flagged.append({**proc, "flag": "orphan_mount"})
+    return sorted(flagged, key=lambda p: p["pid"])
+
+
+def stop_processes(items, *, proc_root="/proc", uid: int | None = None,
+                   config_path: str | None = None, grace: float = 5.0,
+                   kill=None, sleep=None) -> tuple[int, list[dict]]:
+    """SIGTERM exactly the flagged PIDs, re-validated first.
+
+    PID reuse guard: a PID is signalled only if it still classifies
+    as the same kind/remote/mount point. No SIGKILL: a mount with
+    dirty cache must get its chance to flush; whatever remains is
+    reported honestly.
+    """
+    kill = kill or os.kill
+    sleep = sleep or time.sleep
+    current = {p["pid"]: p for p in scan_zssync_processes(
+        proc_root, uid=uid, config_path=config_path)}
+    targets = []
+    for item in items or []:
+        now = current.get(item.get("pid"))
+        if now and now.get("kind") == item.get("kind") and \
+                str(now.get("mount_point") or "") == \
+                str(item.get("mount_point") or "") and \
+                str(now.get("remote") or "") == \
+                str(item.get("remote") or ""):
+            targets.append(now)
+    for proc in targets:
+        try:
+            kill(proc["pid"], signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            pass
+    deadline = time.monotonic() + max(0.0, grace)
+    remaining = targets
+    while remaining and time.monotonic() < deadline:
+        sleep(0.2)
+        alive = {p["pid"] for p in scan_zssync_processes(
+            proc_root, uid=uid, config_path=config_path)}
+        remaining = [p for p in targets if p["pid"] in alive]
+    return len(targets) - len(remaining), remaining
+
+
+def stop_bisync_processes(local_path: str = "", remote: str = "", *,
+                          proc_root="/proc",
+                          config_path: str | None = None,
+                          kill=None) -> int:
+    """SIGTERM running bisync rclone for one folder (audit 19).
+
+    Used when the sync module offers no cancel_event: stopping the
+    rclone leaves the interrupted-sync marker, so the next run goes
+    through preview/recovery instead of silently continuing.
+    """
+    kill = kill or os.kill
+    stopped = 0
+    for proc in scan_zssync_processes(proc_root,
+                                      config_path=config_path):
+        if proc.get("kind") != "bisync":
+            continue
+        argv = proc.get("argv") or []
+        if local_path and local_path not in argv \
+                and not any(a.startswith(str(remote) + ":")
+                            for a in argv if remote):
+            continue
+        try:
+            kill(proc["pid"], signal.SIGTERM)
+            stopped += 1
+        except (OSError, ProcessLookupError):
+            pass
+    return stopped
+
+
+# -- app-local preferences (custom-icon on, thumbnailer off) ---------------
+
+def app_prefs_file(paths) -> Path:
+    return Path(paths.data_dir) / "ui-prefs.json"
+
+
+def load_app_prefs(paths) -> dict:
+    prefs = {"nemo_custom_icon": True, "nemo_thumbnailer": False}
+    try:
+        data = json.loads(app_prefs_file(paths).read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return prefs
+    if isinstance(data, dict):
+        for key in prefs:
+            if isinstance(data.get(key), bool):
+                prefs[key] = data[key]
+    return prefs
+
+
+def _write_private_file(path: Path, text: str, mode: int = 0o600) -> bool:
+    """Atomic write, never through a symlink, explicit mode."""
+    path = Path(path)
+    try:
+        if path.is_symlink() or path.parent.is_symlink():
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+        tmp = path.with_name(path.name + f".tmp-{os.getpid()}")
+        if tmp.is_symlink():
+            return False
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        log.exception("writing %s failed", path.name)
+        return False
+
+
+def save_app_prefs(paths, prefs: dict) -> bool:
+    clean = {"nemo_custom_icon": bool(prefs.get("nemo_custom_icon",
+                                                True)),
+             "nemo_thumbnailer": bool(prefs.get("nemo_thumbnailer",
+                                                False))}
+    return _write_private_file(app_prefs_file(paths),
+                               json.dumps(clean, indent=1) + "\n")
+
+
+# -- gvfs custom-icon provider previews (item 46, safe route) ---------------
+
+_IMAGE_MAGIC = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"),
+                (b"GIF8", ".gif"), (b"RIFF", ".webp"))
+
+
+def _image_suffix(data: bytes) -> str | None:
+    for magic, suffix in _IMAGE_MAGIC:
+        if data.startswith(magic):
+            if suffix == ".webp" and data[8:12] != b"WEBP":
+                continue
+            return suffix
+    return None
+
+
+def custom_icon_state_file(paths) -> Path:
+    return Path(paths.data_dir) / "custom-icons.json"
+
+
+def apply_custom_icons(paths, account, rows, thumbs, *,
+                       runner=None, which=None) -> int:
+    """Persist provider previews and set metadata::custom-icon.
+
+    Scoped strictly to files inside this account's mount (relpath
+    checked), small provider bytes only -- the cloud file itself is
+    never read, and local files are never touched. State is kept so
+    turning the feature off can remove exactly what we set.
+    """
+    which = which or shutil.which
+    gio = which("gio")
+    if not gio or not thumbs:
+        return 0
+    runner = runner or subprocess.run
+    mount = account_mount_path(account)
+    meta = {rel: (size, mtime) for _n, rel, is_dir, size, mtime, _c
+            in rows if not is_dir}
+    try:
+        state = json.loads(custom_icon_state_file(paths).read_text(
+            encoding="utf-8"))
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+    icon_dir = Path(paths.cache_dir) / "provider-icons"
+    applied = 0
+    for rel, data in list(thumbs.items())[:60]:
+        parts = Path(str(rel)).parts
+        if not rel or ".." in parts or Path(str(rel)).is_absolute():
+            continue
+        if not isinstance(data, (bytes, bytearray)) \
+                or not (0 < len(data) <= 300_000):
+            continue
+        suffix = _image_suffix(bytes(data))
+        if suffix is None:
+            continue
+        size, mtime = meta.get(rel, (0, 0))
+        digest = hashlib.sha256(
+            f"{account.id}\0{rel}\0{size}\0{mtime}".encode()
+        ).hexdigest()[:32]
+        icon = icon_dir / f"{digest}{suffix}"
+        target = mount / rel
+        if state.get(str(target)) == str(icon) and icon.is_file():
+            continue
+        if not _write_private_file(icon, "", 0o600):
+            continue
+        try:
+            icon.write_bytes(bytes(data))
+            os.chmod(icon, 0o600)
+        except OSError:
+            continue
+        try:
+            res = runner([gio, "set", str(target),
+                          "metadata::custom-icon", icon.as_uri()],
+                         capture_output=True, text=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if getattr(res, "returncode", 1) == 0:
+            state[str(target)] = str(icon)
+            applied += 1
+    if applied:
+        _write_private_file(custom_icon_state_file(paths),
+                            json.dumps(state, indent=1) + "\n")
+    return applied
+
+
+def remove_custom_icons(paths, *, runner=None, which=None) -> int:
+    """Remove exactly the custom-icon metadata we set (toggle off)."""
+    which = which or shutil.which
+    gio = which("gio")
+    runner = runner or subprocess.run
+    try:
+        state = json.loads(custom_icon_state_file(paths).read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(state, dict):
+        return 0
+    removed = 0
+    for target in list(state):
+        if gio:
+            try:
+                res = runner([gio, "set", "-t", "unset", target,
+                              "metadata::custom-icon"],
+                             capture_output=True, text=True, timeout=3)
+                if getattr(res, "returncode", 1) == 0:
+                    removed += 1
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    _write_private_file(custom_icon_state_file(paths), "{}\n")
+    return removed
+
+
+# -- experimental thumbnailer (item 46, opt-in, default off) ----------------
+# A .thumbnailer registration is system-wide per MIME type, so this is
+# OFF by default. The helper delegates outside ZsSync mounts to the
+# system thumbnailer and inside mounts asks the provider API only --
+# it never reads the cloud file. Whether Nemo calls it at all inside
+# a mount (per-folder thumbnail opt-out) is unproven on the VM.
+
+THUMBNAILER_MIMES = ("image/jpeg;image/png;image/gif;image/webp;"
+                     "image/bmp;image/tiff;")
+
+THUMBNAILER_HELPER_SRC = '''#!/usr/bin/env python3
+"""ZsSync provider thumbnailer helper (experimental, opt-in).
+
+Inside a ZsSync mount: provider API thumbnail only, the cloud file
+is never read (no whole-file download). Outside mounts: delegate to
+the system thumbnailer for the MIME type so local previews keep
+working. Any doubt -> exit 1 (generic icon), never a download.
+"""
+import json
+import mimetypes
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+
+def load_config():
+    cfg = Path(__file__).with_name("zssync-thumbnailer.json")
+    return json.loads(cfg.read_text(encoding="utf-8"))
+
+
+def mount_for(path, accounts):
+    target = os.path.normpath(str(path))
+    for acc in accounts:
+        root = os.path.normpath(str(acc.get("mount_point") or ""))
+        if root and (target == root or target.startswith(root + os.sep)):
+            rel = os.path.relpath(target, root)
+            # A symlink below the mount must not redirect us to a
+            # local file (or out of the cloud folder).
+            cur = Path(root)
+            for part in Path(rel).parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    return None, None
+            return acc, rel.replace(os.sep, "/")
+    return None, None
+
+
+def delegate(inp, out, size, own_name):
+    mime = mimetypes.guess_type(str(inp))[0] or ""
+    dirs = [Path.home() / ".local/share/thumbnailers",
+            Path("/usr/local/share/thumbnailers"),
+            Path("/usr/share/thumbnailers")]
+    for extra in os.environ.get("XDG_DATA_DIRS", "").split(":"):
+        if extra:
+            dirs.append(Path(extra) / "thumbnailers")
+    for folder in dirs:
+        try:
+            entries = sorted(folder.glob("*.thumbnailer"))
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.name == own_name:
+                continue
+            try:
+                text = entry.read_text(encoding="utf-8",
+                                       errors="replace")
+            except OSError:
+                continue
+            exec_line, mimes = "", ""
+            for line in text.splitlines():
+                if line.startswith("Exec="):
+                    exec_line = line[5:].strip()
+                elif line.startswith("MimeType="):
+                    mimes = line[9:].strip()
+            if not exec_line or (mime and mime not in
+                                 [m.strip() for m in mimes.split(";")]):
+                continue
+            try:
+                argv = shlex.split(exec_line)
+            except ValueError:
+                continue
+            uri = "file://" + quote(str(inp))
+            argv = [a.replace("%i", str(inp)).replace("%o", str(out))
+                    .replace("%s", str(size)).replace("%u", uri)
+                    .replace("%%", "%") for a in argv]
+            if not argv:
+                continue
+            try:
+                res = subprocess.run(argv, timeout=20,
+                                     capture_output=True)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if res.returncode == 0 and Path(out).is_file() \\
+                    and Path(out).stat().st_size > 0:
+                return True
+    return False
+
+
+def main(argv):
+    if len(argv) != 4:
+        return 2
+    inp, out, size = argv[1], argv[2], argv[3]
+    try:
+        config = load_config()
+    except Exception:
+        return 1
+    acc, rel = mount_for(inp, config.get("accounts") or [])
+    if acc is None:
+        return 0 if delegate(inp, out, size,
+                             config.get("registration") or "") else 1
+    if acc.get("provider") not in ("drive", "onedrive"):
+        return 1  # no provider thumbnail: generic icon, no download
+    try:
+        sys.path.insert(0, str(config["app_dir"]))
+        import zssync_core as core
+        import zssync_accounts as accounts_mod
+        paths = core.Paths(
+            home=Path(config["home"]),
+            config_dir=Path(config["config_dir"]),
+            data_dir=Path(config["data_dir"]),
+            cache_dir=Path(config["cache_dir"]))
+        settings = core.load_settings(paths)
+        mgr = accounts_mod.AccountManager(paths, settings)
+        account = next((a for a in mgr.accounts()
+                        if a.id == acc.get("id")), None)
+        if account is None:
+            return 1
+        data = mgr.provider_thumbnail(account, rel)
+    except Exception:
+        return 1
+    if not data:
+        return 1
+    # Prefer real PNG via Qt when available; gdk-pixbuf also sniffs
+    # JPEG/PNG content, which is the fallback (unproven in Nemo).
+    try:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtGui import QImage
+        image = QImage.fromData(data)
+        if not image.isNull():
+            want = max(16, min(512, int(size or 128)))
+            image = image.scaled(want, want, 1, 1)
+            return 0 if image.save(str(out), "PNG") else 1
+    except Exception:
+        pass
+    try:
+        Path(out).write_bytes(data)
+        return 0
+    except OSError:
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
+'''
+
+
+def thumbnailer_dir(paths) -> Path:
+    return Path(paths.data_dir) / "thumbnailer"
+
+
+def thumbnailer_registration(paths) -> Path:
+    return (Path(paths.data_home) / "thumbnailers"
+            / "zssync-provider.thumbnailer")
+
+
+def install_thumbnailer(paths, accounts) -> bool:
+    """Write helper + config + registration (explicit opt-in only)."""
+    folder = thumbnailer_dir(paths)
+    helper = folder / "zssync-thumbnailer.py"
+    config = {
+        "app_dir": str(Path(__file__).resolve().parent),
+        "home": str(paths.home), "config_dir": str(paths.config_dir),
+        "data_dir": str(paths.data_dir),
+        "cache_dir": str(paths.cache_dir),
+        "registration": thumbnailer_registration(paths).name,
+        "accounts": [{
+            "id": getattr(a, "id", ""), "provider": getattr(a, "provider", ""),
+            "mount_point": str(account_mount_path(a)),
+        } for a in accounts or []],
+    }
+    if not _write_private_file(helper, THUMBNAILER_HELPER_SRC, 0o700):
+        return False
+    if not _write_private_file(folder / "zssync-thumbnailer.json",
+                               json.dumps(config, indent=1) + "\n"):
+        return False
+    registration = thumbnailer_registration(paths)
+    # Registration lives in a shared dir: 0755/0644, but never write
+    # through a symlink, and only replace our own marked file.
+    try:
+        if registration.is_symlink():
+            return False
+        if registration.is_file() and "X-ZsSync=1" not in \
+                registration.read_text(encoding="utf-8",
+                                       errors="replace"):
+            return False
+        if registration.parent.is_symlink():
+            return False
+        registration.parent.mkdir(parents=True, exist_ok=True)
+        import shlex as _shlex
+        text = ("[Thumbnailer Entry]\n"
+                "X-ZsSync=1\n"
+                "TryExec=python3\n"
+                f"Exec=python3 {_shlex.quote(str(helper))} %i %o %s\n"
+                f"MimeType={THUMBNAILER_MIMES}\n")
+        tmp = registration.with_name(
+            registration.name + f".tmp-{os.getpid()}")
+        if tmp.is_symlink():
+            return False
+        tmp.write_text(text, encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, registration)
+        return True
+    except OSError:
+        log.exception("thumbnailer registration failed")
+        return False
+
+
+def remove_thumbnailer(paths) -> bool:
+    """Remove only our marked registration + helper files."""
+    ok = True
+    registration = thumbnailer_registration(paths)
+    try:
+        if registration.is_file() and not registration.is_symlink() \
+                and "X-ZsSync=1" in registration.read_text(
+                    encoding="utf-8", errors="replace"):
+            registration.unlink()
+    except OSError:
+        ok = False
+    for name in ("zssync-thumbnailer.py", "zssync-thumbnailer.json"):
+        target = thumbnailer_dir(paths) / name
+        try:
+            if target.is_file() and not target.is_symlink():
+                target.unlink()
+        except OSError:
+            ok = False
+    return ok
+
+
+
+def acquire_instance_lock(paths):
+    """Atomic single-instance lock (flock), held for process lifetime.
+
+    Returns the FileLock, None if another instance already holds
+    it, or False if locking itself failed (fail closed). Unlike the QLocalServer check-then-listen dance this has no
+    race window: exactly one process wins.
+    """
+    paths.ensure_private_dirs()
+    lock = core.FileLock(paths, "instance", blocking=False)
+    try:
+        return lock if lock.acquire() else None
+    except OSError:
+        # Fail closed (audit 10): if the lock itself errors we cannot
+        # prove we are the only instance, so the caller must refuse
+        # to start instead of risking a duplicate instance/mount.
+        # False is distinct from None (= another instance holds it).
+        log.exception("instance lock failed")
+        return False
+
+
+class Worker(QThread):
+    """Runs fn() off the UI thread; result via done, ZsSyncError via failed."""
+
+    done = pyqtSignal(object)
+    failed = pyqtSignal(str, dict)
+
+    def __init__(self, fn, parent=None):
+        super().__init__(parent)
+        self._fn = fn
+
+    def run(self):  # noqa: D102 - Qt override
+        try:
+            self.done.emit(self._fn())
+        except core.ZsSyncError as exc:
+            self.failed.emit(exc.key, dict(exc.fmt))
+        except Exception as exc:  # never crash the UI on a worker error
+            log.exception("worker failed")
+            self.failed.emit("err_generic", {
+                "detail": core.redact(
+                    f"{type(exc).__name__}: {exc}")[:500]})
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, window: "MainWindow"):
+        super().__init__(window)
+        self.window = window
+        self.lang = window.lang
+        self.setWindowTitle(t(self.lang, "settings_title"))
+        self.setMinimumSize(680, 560)
+        fit_window(self, 820, 820, window)
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+        settings = window.settings
+
+        def group(title_key):
+            box = QGroupBox(t(self.lang, title_key))
+            form = QFormLayout(box)
+            form.setFieldGrowthPolicy(
+                QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+            layout.addWidget(box)
+            return form
+
+        def hint(form, key):
+            label = QLabel(t(self.lang, key))
+            label.setWordWrap(True)
+            form.addRow(label)
+            return label
+
+        # -- General ---------------------------------------------------
+        form = group("set_group_general")
+        self.language = QComboBox()
+        self.language.addItem(t(self.lang, "lang_auto"), "auto")
+        self.language.addItem(t(self.lang, "lang_hu"), "hu")
+        self.language.addItem(t(self.lang, "lang_en"), "en")
+        idx = self.language.findData(settings.language)
+        self.language.setCurrentIndex(max(idx, 0))
+        form.addRow(t(self.lang, "set_language"), self.language)
+        hint(form, "set_hint_language")
+        # Autostart checkbox shows the *effective* system state: if the
+        # user disabled it in the system, we show it off and respect it
+        # until they explicitly turn it back on here.
+        self._autostart_system_off = core.autostart_system_disabled(
+            window.paths)
+        self.autostart = QCheckBox(t(self.lang, "set_autostart"))
+        self.autostart.setChecked(
+            core.autostart_effective(window.paths)
+            if window.paths.autostart_file.exists()
+            else bool(settings.autostart)
+            and not self._autostart_system_off)
+        form.addRow(self.autostart)
+        hint(form, "set_hint_autostart")
+        if self._autostart_system_off:
+            hint(form, "autostart_system_off")
+        self.notifications = QCheckBox(t(self.lang, "notifications_label"))
+        self.notifications.setChecked(bool(settings.notifications))
+        form.addRow(self.notifications)
+        hint(form, "set_hint_notifications")
+        self.update_check = QCheckBox(t(self.lang, "set_update_check"))
+        self.update_check.setChecked(
+            bool(getattr(settings, "update_check", True)))
+        form.addRow(self.update_check)
+        hint(form, "set_hint_update_check")
+        self.check_update_btn = QPushButton(
+            t(self.lang, "btn_check_update"))
+        self.check_update_btn.clicked.connect(
+            lambda: window.check_for_updates(manual=True))
+        form.addRow(self.check_update_btn)
+        self.pin_auto_refresh = QCheckBox(
+            t(self.lang, "set_pin_auto_refresh"))
+        self.pin_auto_refresh.setChecked(
+            bool(getattr(settings, "pin_auto_refresh", True)))
+        form.addRow(self.pin_auto_refresh)
+        hint(form, "set_hint_pin_auto_refresh")
+
+        # -- Space on this computer ------------------------------------
+        form = group("set_group_space")
+        self.cache_gb = QDoubleSpinBox(minimum=0.1, maximum=10000, decimals=1)
+        self.cache_gb.setValue(settings.cache_max_gb)
+        form.addRow(t(self.lang, "set_cache_gb"), self.cache_gb)
+        hint(form, "set_hint_cache_gb")
+        self.cache_age = QSpinBox(minimum=1, maximum=24 * 365)
+        self.cache_age.setValue(settings.cache_max_age_hours)
+        form.addRow(t(self.lang, "set_cache_age"), self.cache_age)
+        hint(form, "set_hint_cache_age")
+
+        # -- Sync and automation ---------------------------------------
+        form = group("set_group_sync")
+        self.poll = QSpinBox(minimum=1, maximum=24 * 60)
+        self.poll.setValue(settings.poll_interval_minutes)
+        form.addRow(t(self.lang, "set_poll"), self.poll)
+        hint(form, "set_hint_poll")
+        self.auto_sync = QCheckBox(t(self.lang, "set_auto_sync"))
+        self.auto_sync.setChecked(bool(getattr(settings, "auto_sync", True)))
+        form.addRow(self.auto_sync)
+        hint(form, "set_hint_auto_sync")
+        self.auto_sync_interval = QSpinBox(minimum=1, maximum=24 * 60)
+        self.auto_sync_interval.setValue(
+            int(getattr(settings, "auto_sync_interval_minutes", 15)))
+        form.addRow(t(self.lang, "set_auto_sync_interval"),
+                    self.auto_sync_interval)
+        hint(form, "set_hint_auto_sync_interval")
+        self.auto_mount = QCheckBox(t(self.lang, "set_auto_mount"))
+        self.auto_mount.setChecked(bool(getattr(settings, "auto_mount", True)))
+        form.addRow(self.auto_mount)
+        hint(form, "set_hint_auto_mount")
+        self.battery_pause = QCheckBox(t(self.lang, "set_battery_pause"))
+        self.battery_pause.setChecked(
+            bool(getattr(settings, "battery_pause", True)))
+        form.addRow(self.battery_pause)
+        self.battery_threshold = QSpinBox(minimum=5, maximum=90)
+        self.battery_threshold.setValue(
+            int(getattr(settings, "battery_threshold_percent", 20)))
+        form.addRow(t(self.lang, "set_battery_threshold"),
+                    self.battery_threshold)
+        hint(form, "set_hint_battery")
+        self.bwlimit = QDoubleSpinBox(minimum=0, maximum=100000, decimals=1)
+        self.bwlimit.setValue(settings.bwlimit_mbps)
+        form.addRow(t(self.lang, "set_bwlimit"), self.bwlimit)
+        hint(form, "set_hint_bwlimit")
+
+        # -- Safety and backups ----------------------------------------
+        form = group("set_group_safety")
+        self.max_delete = QDoubleSpinBox(minimum=1, maximum=100, decimals=0)
+        self.max_delete.setValue(float(settings.max_delete_percent))
+        form.addRow(t(self.lang, "set_max_delete_percent"), self.max_delete)
+        hint(form, "set_hint_max_delete")
+        self.backup_keep = QSpinBox(minimum=1, maximum=100)
+        self.backup_keep.setValue(int(settings.backup_keep_versions))
+        form.addRow(t(self.lang, "set_backup_keep_versions"),
+                    self.backup_keep)
+        hint(form, "set_hint_backup_keep")
+        self.backup_age = QSpinBox(minimum=1, maximum=3650)
+        self.backup_age.setValue(int(settings.backup_max_age_days))
+        form.addRow(t(self.lang, "set_backup_max_age_days"), self.backup_age)
+        hint(form, "set_hint_backup_age")
+
+        # -- Thumbnails (item 14): explicit, user-pressed switch only --
+        form = group("set_thumbnail_title")
+        self._thumbnail_pref = getattr(window, "_thumbnail_pref", "unknown")
+        self.thumbnail_label = QLabel(t(
+            self.lang, "set_thumbnail_current",
+            pref=t(self.lang, f"thumb_pref_{self._thumbnail_pref}")))
+        self.thumbnail_label.setWordWrap(True)
+        form.addRow(self.thumbnail_label)
+        self.thumbnail_btn = QPushButton(
+            t(self.lang, "set_thumbnail_per_folder"))
+        self.thumbnail_btn.setEnabled(
+            self._thumbnail_pref not in ("per-folder", "inherit"))
+        self.thumbnail_btn.clicked.connect(self._set_thumbnail_per_folder)
+        form.addRow(self.thumbnail_btn)
+        # Item 46: provider previews in Nemo. custom-icon is scoped
+        # to ZsSync mounts only, so it defaults ON; the thumbnailer
+        # registration is system-wide per MIME type, so it defaults
+        # OFF and is an explicit opt-in with a warning.
+        self._app_prefs = load_app_prefs(window.paths)
+        preview_title = QLabel(t(self.lang, "set_nemo_preview_title"))
+        form.addRow(preview_title)
+        self.custom_icon_check = QCheckBox(
+            t(self.lang, "set_custom_icon"))
+        self.custom_icon_check.setChecked(
+            bool(self._app_prefs.get("nemo_custom_icon", True)))
+        form.addRow(self.custom_icon_check)
+        hint(form, "set_custom_icon_hint")
+        self.thumbnailer_check = QCheckBox(
+            t(self.lang, "set_thumbnailer"))
+        self.thumbnailer_check.setChecked(
+            bool(self._app_prefs.get("nemo_thumbnailer", False)))
+        form.addRow(self.thumbnailer_check)
+        hint(form, "set_thumbnailer_hint")
+
+        # -- Advanced ----------------------------------------------------
+        form = group("set_group_advanced")
+        self.excludes_edit = QPlainTextEdit()
+        excludes = getattr(settings, "excludes", None)
+        if excludes is None:
+            excludes = list(getattr(core, "DEFAULT_EXCLUDES", []))
+        self._old_excludes = list(excludes)
+        self.excludes_edit.setPlainText("\n".join(excludes))
+        self.excludes_edit.setMaximumHeight(130)
+        form.addRow(t(self.lang, "excludes_label"), self.excludes_edit)
+        for key in ("excludes_hint", "excludes_mandatory_hint"):
+            hint(form, key)
+        layout.addStretch(1)
+
+        buttons = QHBoxLayout()
+        save = QPushButton(t(self.lang, "btn_save"))
+        cancel = QPushButton(t(self.lang, "btn_cancel"))
+        save.clicked.connect(self._save)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(save)
+        buttons.addWidget(cancel)
+        outer.addLayout(buttons)
+
+    def _set_thumbnail_per_folder(self):
+        """Explicit user action: Nemo thumbnails -> per-folder.
+
+        ZsSync never rewrites this global setting on its own; only
+        this button (pressed by the user) does. Per-folder opt-outs
+        in the cloud mounts then take effect (item 14).
+        """
+        # Item 41: current Nemo has no "per-folder" enum value;
+        # the core helper probes the allowed values and falls back
+        # to inherit-show-thumbnails where needed.
+        ok, mode = core.set_nemo_thumbnails_cloud_safe(logger=log)
+        if ok:
+            self._thumbnail_pref = mode
+            self.window._thumbnail_pref = mode
+            self.thumbnail_label.setText(t(
+                self.lang, "set_thumbnail_current",
+                pref=t(self.lang, f"thumb_pref_{mode}")))
+            self.thumbnail_btn.setEnabled(False)
+            QMessageBox.information(
+                self, t(self.lang, "set_thumbnail_title"),
+                t(self.lang, "set_thumbnail_done"))
+            self.window._refresh_summary()
+        else:
+            QMessageBox.warning(
+                self, t(self.lang, "set_thumbnail_title"),
+                t(self.lang, "set_thumbnail_failed"))
+
+    def _save(self):
+        new_excludes = [line.strip() for line in
+                        self.excludes_edit.toPlainText().splitlines()
+                        if line.strip()]
+        # Apply to the live settings only after a successful save, so a
+        # failed save (full disk, invalid value) changes nothing.
+        try:
+            s = core.update_settings(
+                self.window.paths, self.window.settings,
+                language=self.language.currentData(),
+                cache_max_gb=self.cache_gb.value(),
+                cache_max_age_hours=self.cache_age.value(),
+                poll_interval_minutes=self.poll.value(),
+                bwlimit_mbps=self.bwlimit.value(),
+                autostart=self.autostart.isChecked(),
+                notifications=self.notifications.isChecked(),
+                excludes=new_excludes,
+                auto_sync=self.auto_sync.isChecked(),
+                auto_sync_interval_minutes=self.auto_sync_interval.value(),
+                auto_mount=self.auto_mount.isChecked(),
+                battery_pause=self.battery_pause.isChecked(),
+                battery_threshold_percent=self.battery_threshold.value(),
+                max_delete_percent=self.max_delete.value(),
+                backup_keep_versions=self.backup_keep.value(),
+                backup_max_age_days=self.backup_age.value(),
+                update_check=self.update_check.isChecked(),
+                pin_auto_refresh=self.pin_auto_refresh.isChecked())
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, t(self.lang, "err_title"),
+                                t(self.lang, "err_settings_invalid",
+                                  detail=str(exc)))
+            return
+        self.window.settings = s
+        if self.window.account_manager is not None:
+            self.window.account_manager.settings = s
+        icon = find_icon()
+        try:
+            # Explicit choice in this dialog: the only place autostart
+            # is (re)written besides first setup.
+            core.set_autostart(self.window.paths, s.autostart,
+                               launcher_path(),
+                               str(icon) if icon else "zssync",
+                               self.window.lang)
+        except OSError:
+            log.exception("autostart update failed")
+        # Item 46 toggles take effect on save, honestly reported.
+        prefs = {"nemo_custom_icon": self.custom_icon_check.isChecked(),
+                 "nemo_thumbnailer": self.thumbnailer_check.isChecked()}
+        if prefs != self._app_prefs:
+            save_app_prefs(self.window.paths, prefs)
+            self.window._app_prefs = prefs
+            if not prefs["nemo_custom_icon"] \
+                    and self._app_prefs.get("nemo_custom_icon"):
+                remove_custom_icons(self.window.paths)
+            if prefs["nemo_thumbnailer"]:
+                ok = install_thumbnailer(
+                    self.window.paths,
+                    getattr(self.window, "_accounts", []))
+                QMessageBox.information(
+                    self, t(self.lang, "set_nemo_preview_title"),
+                    t(self.lang, "set_thumbnailer_done" if ok
+                      else "set_thumbnailer_failed"))
+                if not ok:
+                    prefs["nemo_thumbnailer"] = False
+                    save_app_prefs(self.window.paths, prefs)
+                    self.window._app_prefs = prefs
+            elif self._app_prefs.get("nemo_thumbnailer"):
+                remove_thumbnailer(self.window.paths)
+        if new_excludes != self._old_excludes:
+            self._offer_apply_excludes(new_excludes)
+        self.window.apply_language()
+        self.window._on_settings_saved()
+        self.accept()
+
+    def _offer_apply_excludes(self, new_excludes):
+        """Signal the effect on existing folders; apply only on Yes."""
+        folders = list(getattr(self.window, "_folders", []) or [])
+        if not folders or self.window.sync_store is None:
+            return
+        answer = ask_yes_no(
+            self, t(self.lang, "excludes_apply_title"),
+            t(self.lang, "excludes_apply_existing"))
+        if not answer:
+            return
+        try:
+            with core.state_lock(self.window.paths, "sync-folders"):
+                current = self.window.sync_store.load()
+                for folder in current:
+                    folder.excludes = list(new_excludes)
+                self.window.sync_store.save(current)
+        except Exception:
+            log.exception("applying excludes to folders failed")
+            self.window.show_error("err_generic", {})
+
+
+
+class CryptDialog(QDialog):
+    """Encrypted folder: warning + explicit confirmation checkbox first.
+
+    ``confirmed=True`` reaches the backend only when the checkbox is ticked
+    (the create button stays disabled until then)."""
+
+    def __init__(self, window: "MainWindow", accounts: list):
+        super().__init__(window)
+        self.window = window
+        self.lang = window.lang
+        self.setWindowTitle(t(self.lang, "crypt_title"))
+        self.setMinimumSize(560, 560)
+        fit_window(self, 700, 760, window)
+        layout = QVBoxLayout(self)
+
+        warning = QLabel(t(self.lang, "crypt_warning"))
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        recovery = QLabel(t(self.lang, "crypt_recovery_hint"))
+        recovery.setWordWrap(True)
+        layout.addWidget(recovery)
+        # Audit 9/20: say plainly that the salt is a separate secret
+        # and that password+salt are stored obscured on this machine.
+        for key in ("crypt_salt_hint", "crypt_obscured_hint"):
+            note = QLabel(t(self.lang, key))
+            note.setWordWrap(True)
+            layout.addWidget(note)
+
+        form = QFormLayout()
+        self.base_combo = QComboBox()
+        for acc in accounts:
+            if getattr(acc, "provider", "") != "crypt":
+                self.base_combo.addItem(
+                    f"{acc.label} ({provider_label(self.lang, acc.provider)})", acc.id)
+        form.addRow(t(self.lang, "crypt_base_account"), self.base_combo)
+        self.label_edit = QLineEdit(t(self.lang, "crypt_title"))
+        form.addRow(t(self.lang, "crypt_label"), self.label_edit)
+        self.vault_edit = QLineEdit("ZsSyncVault")
+        form.addRow(t(self.lang, "crypt_vault_path"), self.vault_edit)
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow(t(self.lang, "crypt_password"), self.password)
+        # Real confirmation field (audit 9): this, not the salt, is
+        # where the password is typed again.
+        self.password_confirm = QLineEdit()
+        self.password_confirm.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow(t(self.lang, "crypt_password_confirm"),
+                    self.password_confirm)
+        self.password2 = QLineEdit()
+        self.password2.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow(t(self.lang, "crypt_salt"), self.password2)
+        layout.addLayout(form)
+
+        self.recovery_mode = QCheckBox(
+            t(self.lang, "crypt_recovery_mode"))
+        layout.addWidget(self.recovery_mode)
+        self.weak_label = QLabel(t(self.lang, "crypt_weak_warning"))
+        self.weak_label.setWordWrap(True)
+        self.weak_label.setVisible(False)
+        layout.addWidget(self.weak_label)
+        self.weak_ack = QCheckBox(t(self.lang, "crypt_weak_ack"))
+        self.weak_ack.setVisible(False)
+        layout.addWidget(self.weak_ack)
+        self.confirm = QCheckBox(t(self.lang, "crypt_confirm_checkbox"))
+        layout.addWidget(self.confirm)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+
+        buttons = QHBoxLayout()
+        self.create_btn = QPushButton(t(self.lang, "btn_add_crypt"))
+        self.create_btn.setEnabled(False)
+        self.cancel_btn = QPushButton(t(self.lang, "btn_cancel"))
+        cancel = self.cancel_btn
+        self.create_btn.clicked.connect(self._create)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(self.create_btn)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+
+        self._worker = None
+        self.confirm.toggled.connect(self._update_enabled)
+        self.recovery_mode.toggled.connect(self._update_enabled)
+        self.weak_ack.toggled.connect(self._update_enabled)
+        self.password.textChanged.connect(self._update_enabled)
+        self.password_confirm.textChanged.connect(self._update_enabled)
+        self.password2.textChanged.connect(self._update_enabled)
+        self._cancel_event = threading.Event()
+        self._allow_nonempty = False
+        self._update_enabled()
+
+    def _validation_error(self):
+        return validate_crypt_fields(
+            self.password.text(), self.password_confirm.text(),
+            self.password2.text(),
+            recovery=self.recovery_mode.isChecked(),
+            weak_ack=self.weak_ack.isChecked())
+
+    def _update_enabled(self):
+        weak = (not self.recovery_mode.isChecked()
+                and bool(self.password.text())
+                and crypt_password_weak(self.password.text()))
+        self.weak_label.setVisible(weak)
+        self.weak_ack.setVisible(weak)
+        error = self._validation_error()
+        # Live, honest reason instead of a mysteriously grey button;
+        # an untouched empty form stays quiet.
+        if error and (self.password.text()
+                      or self.password_confirm.text()):
+            self.status.setText(t(self.lang, error))
+        elif not (self._worker is not None
+                  and self._worker.isRunning()):
+            self.status.setText("")
+        self.create_btn.setEnabled(
+            self.confirm.isChecked() and error is None
+            and self.base_combo.count() > 0)
+
+    def _create(self, allow_nonempty: bool = False):
+        if not self.confirm.isChecked():
+            self.window.show_error("err_crypt_confirm", {})
+            return
+        error = self._validation_error()
+        if error is not None:
+            self.window.show_error(error, {})
+            return
+        if self._worker is not None and self._worker.isRunning():
+            return  # double-click guard
+        mgr = self.window.account_manager
+        base_id = self.base_combo.currentData()
+        label = self.label_edit.text().strip() or t(self.lang, "crypt_title")
+        password, password2 = self.password.text(), self.password2.text()
+        vault = self.vault_edit.text().strip() or "ZsSyncVault"
+        confirmed = self.confirm.isChecked()
+        self._allow_nonempty = allow_nonempty
+        self._cancel_event = threading.Event()
+        cancel_event = self._cancel_event
+        self.create_btn.setEnabled(False)
+        self.cancel_btn.setText(t(self.lang, "btn_cancel_connect"))
+        self.status.setText(t(self.lang, "state_connecting"))
+        self._worker = Worker(
+            lambda: mgr.create_crypt_account(
+                base_id, label, password, password2=password2,
+                vault_path=vault, confirmed=confirmed,
+                allow_nonempty_vault=allow_nonempty,
+                cancel_event=cancel_event), self)
+        self._worker.done.connect(self._done)
+        self._worker.failed.connect(self._failed)
+        self._worker.start()
+
+    def reject(self):  # noqa: D102 - Qt override
+        if self._worker is not None and self._worker.isRunning():
+            # Cancel really interrupts; the dialog closes once the
+            # worker confirms the half-made remote was cleaned up.
+            self._cancel_event.set()
+            self.status.setText(t(self.lang, "err_connect_cancelled"))
+            self.cancel_btn.setEnabled(False)
+            return
+        self.password.clear()
+        self.password_confirm.clear()
+        self.password2.clear()
+        super().reject()
+
+    def _done(self, _result):
+        self.password.clear()
+        self.password_confirm.clear()
+        self.password2.clear()
+        self.window.refresh()
+        self.accept()
+
+    def _failed(self, key, fmt):
+        self.status.setText("")
+        self.cancel_btn.setText(t(self.lang, "btn_cancel"))
+        self.cancel_btn.setEnabled(True)
+        if key == "err_crypt_vault_not_empty" and not self._allow_nonempty:
+            # Separate explicit confirmation for a non-empty vault;
+            # passwords stay in the form for the retry, cleared on
+            # close/success.
+            vault = self.vault_edit.text().strip() or "ZsSyncVault"
+            answer = ask_yes_no(
+                self, t(self.lang, "crypt_title"),
+                t(self.lang, "crypt_vault_not_empty_confirm", vault=vault))
+            self._update_enabled()
+            if answer:
+                self._create(allow_nonempty=True)
+            return
+        if key == "err_connect_cancelled":
+            self.password.clear()
+            self.password2.clear()
+            super().reject()
+            return
+        self.password.clear()
+        self.password_confirm.clear()
+        self.password2.clear()
+        self._update_enabled()
+        self.window.show_error(key, fmt)
+
+
+
+
+def bundled_rclone_version() -> str:
+    """Version of the bundled rclone, from its VERSION.txt."""
+    here = Path(__file__).resolve().parent
+    for candidate in (here / "vendor" / "rclone" / "VERSION.txt",
+                      Path("/usr/lib/zssync/vendor/rclone/VERSION.txt")):
+        try:
+            text = candidate.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            return text.splitlines()[0].strip()
+    return "v1.76.1"
+
+
+class HelpDialog(QDialog):
+    """Plain-language help: main features + recovery (item 26).
+
+    With ``guide_only`` it shows just the Google OAuth client guide
+    (item 28), opened from the wizard's Google page.
+    """
+
+    def __init__(self, window, guide_only: bool = False):
+        super().__init__(window)
+        self.lang = window.lang
+        self.setWindowTitle(t(
+            self.lang,
+            "oauth_guide_title" if guide_only else "help_title"))
+        self.setMinimumSize(680, 560)
+        fit_window(self, 840, 760, window)
+        layout = QVBoxLayout(self)
+        text = t(self.lang, "oauth_guide_body") if guide_only else (
+            t(self.lang, "help_body") + "\n\n"
+            + t(self.lang, "oauth_guide_body"))
+        body = QPlainTextEdit(text)
+        body.setReadOnly(True)
+        layout.addWidget(body, 1)
+        row = QHBoxLayout()
+        close = QPushButton(t(self.lang, "btn_close")
+                            if t(self.lang, "btn_close") != "btn_close"
+                            else "OK")
+        close.clicked.connect(self.accept)
+        row.addStretch(1)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+
+class AboutDialog(QDialog):
+    """About: name, version, description, licence, rclone (item 27)."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.lang = window.lang
+        self.setWindowTitle(t(self.lang, "about_title"))
+        self.setMinimumSize(560, 420)
+        fit_window(self, 720, 560, window)
+        layout = QVBoxLayout(self)
+        icon_label = QLabel()
+        icon = app_qicon()
+        if not icon.isNull():
+            icon_label.setPixmap(icon.pixmap(96, 96))
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(icon_label)
+        title = QLabel("ZsSync")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        font = title.font()
+        font.setPointSizeF(font.pointSizeF() * 1.6)
+        font.setBold(True)
+        title.setFont(font)
+        layout.addWidget(title)
+        for text in (
+                t(self.lang, "about_version",
+                  version=core.__version__),
+                t(self.lang, "about_description"),
+                t(self.lang, "about_rclone",
+                  version=bundled_rclone_version()),
+                t(self.lang, "about_license")):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(label)
+        layout.addStretch(1)
+        self.check_update_btn = QPushButton(
+            t(self.lang, "btn_check_update"))
+        self.check_update_btn.clicked.connect(
+            lambda: window.check_for_updates(manual=True))
+        layout.addWidget(self.check_update_btn)
+        row = QHBoxLayout()
+        close = QPushButton("OK")
+        close.clicked.connect(self.accept)
+        row.addStretch(1)
+        row.addWidget(close)
+        layout.addLayout(row)
+
+
+class SharePickerDialog(QDialog):
+    """Pick a file/folder inside a mounted account (item 18).
+
+    Metadata only: listing a folder reads names/sizes, never file
+    contents, so picking cannot trigger a download. Double-click a
+    folder to enter it; the selection is the account-relative path
+    ("" = entire root, only via the explicit root button).
+    """
+
+    def __init__(self, window, account, *, revoke: bool = False):
+        super().__init__(window)
+        self.window = window
+        self.lang = window.lang
+        self.account = account
+        self.root = account_mount_path(account)
+        self.current = self.root
+        self.selected_relpath: str | None = None
+        self.setWindowTitle(t(
+            self.lang,
+            "unshare_pick_title" if revoke else "share_pick_title"))
+        self.setMinimumSize(680, 520)
+        fit_window(self, 820, 640, window)
+        layout = QVBoxLayout(self)
+        intro = QLabel(t(
+            self.lang,
+            "unshare_link_label" if revoke else "share_link_label"))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        hint = QLabel(t(self.lang, "share_pick_hint"))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.path_label = QLabel()
+        self.path_label.setWordWrap(True)
+        layout.addWidget(self.path_label)
+        self.list_widget = QListWidget()
+        self.list_widget.setWordWrap(True)
+        self.list_widget.itemDoubleClicked.connect(self._enter)
+        self.list_widget.currentItemChanged.connect(
+            lambda *_: self._update_ok())
+        layout.addWidget(self.list_widget, 1)
+        row = QHBoxLayout()
+        self.up_btn = QPushButton(t(self.lang, "btn_up_folder"))
+        self.up_btn.clicked.connect(self._up)
+        self.root_btn = QPushButton(t(self.lang, "btn_pick_root"))
+        self.root_btn.clicked.connect(self._pick_root)
+        self.ok_btn = QPushButton(t(self.lang, "btn_next"))
+        self.ok_btn.clicked.connect(self._accept_selection)
+        cancel = QPushButton(t(self.lang, "btn_cancel"))
+        cancel.clicked.connect(self.reject)
+        row.addWidget(self.up_btn)
+        row.addWidget(self.root_btn)
+        row.addStretch(1)
+        row.addWidget(self.ok_btn)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        self._list_current()
+
+    def _rel(self, path: Path) -> str:
+        try:
+            rel = path.relative_to(self.root).as_posix()
+        except ValueError:
+            return ""
+        return "" if rel == "." else rel
+
+    def _list_current(self):
+        self.list_widget.clear()
+        rel = self._rel(self.current)
+        self.path_label.setText(
+            f"{self.account.label} / {rel}" if rel
+            else f"{self.account.label} /")
+        self.up_btn.setEnabled(self.current != self.root)
+        try:
+            entries = sorted(
+                self.current.iterdir(),
+                key=lambda e: (not e.is_dir(), e.name.casefold()))
+        except OSError:
+            entries = []
+        for entry in entries[:1000]:
+            if entry.is_symlink():
+                continue
+            try:
+                is_dir = entry.is_dir()
+                size = entry.stat().st_size if not is_dir else None
+            except OSError:
+                continue
+            text = entry.name + ("/" if is_dir else "")
+            if size is not None:
+                text += f"  ({core.human_size(size)})"
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, str(entry))
+            item.setData(Qt.ItemDataRole.UserRole + 1, is_dir)
+            self.list_widget.addItem(item)
+        if self.list_widget.count():
+            self.list_widget.setCurrentRow(0)
+        self._update_ok()
+
+    def _update_ok(self):
+        self.ok_btn.setEnabled(self.list_widget.currentItem() is not None)
+
+    def _enter(self, item):
+        if item is not None and item.data(Qt.ItemDataRole.UserRole + 1):
+            self.current = Path(item.data(Qt.ItemDataRole.UserRole))
+            self._list_current()
+
+    def _up(self):
+        if self.current != self.root:
+            self.current = self.current.parent
+            self._list_current()
+
+    def _pick_root(self):
+        self.selected_relpath = ""
+        self.accept()
+
+    def _accept_selection(self):
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        self.selected_relpath = self._rel(
+            Path(item.data(Qt.ItemDataRole.UserRole)))
+        self.accept()
+
+
+
+class ShareOptionsDialog(QDialog):
+    """Permission choice for sharing (items 24-25).
+
+    Only modes the provider API actually allows are enabled; the
+    capability note says honestly what is and is not possible.
+    Result: ``mode`` in public_view/public_edit/restricted/invite,
+    plus ``email``/``role`` for an invitation. Nothing is sent from
+    here -- the caller confirms once more with recipient+permission
+    before anything leaves the machine.
+    """
+
+    def __init__(self, window, account, relpath: str):
+        super().__init__(window)
+        self.window = window
+        self.lang = window.lang
+        self.account = account
+        self.relpath = relpath
+        self.mode = None  # set from caps below: restricted default
+        self.email = ""
+        self.role = "view"
+        caps = {"modes": ("public_view",), "invite": False}
+        mgr = getattr(window, "account_manager", None)
+        if mgr is not None and hasattr(mgr, "share_capabilities"):
+            caps = mgr.share_capabilities(account.provider)
+        self.setWindowTitle(t(self.lang, "share_options_title"))
+        self.setMinimumSize(680, 520)
+        fit_window(self, 820, 680, window)
+        layout = QVBoxLayout(self)
+        shown = relpath or t(self.lang, "share_root_label")
+        intro = QLabel(t(self.lang, "share_options_intro", path=shown))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        cap_key = {
+            "drive": "share_capability_drive",
+            "onedrive": "share_capability_onedrive",
+            "box": "share_capability_box",
+        }.get(account.provider, "share_capability_unsupported")
+        note = QLabel(t(self.lang, cap_key))
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        default_note = QLabel(
+            t(self.lang, "share_default_restricted_note"))
+        default_note.setWordWrap(True)
+        layout.addWidget(default_note)
+        self.mode_radios = {}
+        # Restricted first and preselected (audit 25); public modes
+        # are an explicit choice, never the Enter-key default.
+        for mode in ("restricted", "public_view", "public_edit"):
+            radio = QRadioButton(t(self.lang, f"share_mode_{mode}"))
+            radio.setEnabled(mode in caps["modes"])
+            radio.toggled.connect(
+                lambda checked, m=mode: self._mode_changed(m, checked))
+            self.mode_radios[mode] = radio
+            layout.addWidget(radio)
+        invite_radio = QRadioButton(t(self.lang, "share_mode_invite"))
+        invite_radio.setEnabled(bool(caps["invite"]))
+        invite_radio.toggled.connect(
+            lambda checked: self._mode_changed("invite", checked))
+        self.mode_radios["invite"] = invite_radio
+        layout.addWidget(invite_radio)
+        form = QFormLayout()
+        self.email_edit = QLineEdit()
+        self.email_edit.setPlaceholderText("nev" + "@" + "pelda.hu")
+        self.email_edit.textChanged.connect(
+            lambda *_: self._update_ok())
+        form.addRow(t(self.lang, "share_invite_email"),
+                    self.email_edit)
+        role_row = QHBoxLayout()
+        self.role_view = QRadioButton(
+            t(self.lang, "share_invite_role_view"))
+        self.role_edit = QRadioButton(
+            t(self.lang, "share_invite_role_edit"))
+        self.role_view.setChecked(True)
+        role_row.addWidget(self.role_view)
+        role_row.addWidget(self.role_edit)
+        role_row.addStretch(1)
+        form.addRow("", role_row)
+        layout.addLayout(form)
+        invite_note = QLabel(t(self.lang, "share_invite_note"))
+        invite_note.setWordWrap(True)
+        layout.addWidget(invite_note)
+        layout.addStretch(1)
+        row = QHBoxLayout()
+        self.ok_btn = QPushButton(t(self.lang, "btn_share_create"))
+        self.ok_btn.clicked.connect(self._accept)
+        cancel = QPushButton(t(self.lang, "btn_cancel"))
+        cancel.clicked.connect(self.reject)
+        row.addStretch(1)
+        row.addWidget(self.ok_btn)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        first = default_share_mode(caps["modes"])
+        if first:
+            self.mode_radios[first].setChecked(True)
+            self.mode = first
+        self._update_ok()
+
+    def _mode_changed(self, mode, checked):
+        if checked:
+            self.mode = mode
+            self._update_ok()
+
+    def _update_ok(self):
+        invite = self.mode == "invite"
+        self.email_edit.setEnabled(invite)
+        self.role_view.setEnabled(invite)
+        self.role_edit.setEnabled(invite)
+        self.ok_btn.setText(t(
+            self.lang,
+            "btn_share_invite" if invite else "btn_share_create"))
+        if invite:
+            mgr = getattr(self.window, "account_manager", None)
+            valid = bool(mgr and mgr.valid_invite_email(
+                self.email_edit.text()))
+            self.ok_btn.setEnabled(valid)
+        else:
+            self.ok_btn.setEnabled(
+                self.mode in self.mode_radios
+                and self.mode_radios[self.mode].isEnabled())
+
+    def _accept(self):
+        self.email = self.email_edit.text().strip()
+        self.role = "edit" if self.role_edit.isChecked() else "view"
+        self.accept()
+
+
+class _ListDialog(QDialog):
+    """Simple read-only list dialog (trash contents, backups, preview)."""
+
+    def __init__(self, parent, title: str, intro: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumSize(560, 420)
+        fit_window(self, 720, 560, parent if isinstance(parent, QWidget) else None)
+        layout = QVBoxLayout(self)
+        if intro:
+            label = QLabel(intro)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        self.list_widget = QListWidget()
+        layout.addWidget(self.list_widget)
+        self.extra_layout = QVBoxLayout()
+        layout.addLayout(self.extra_layout)
+        self.buttons_layout = QHBoxLayout()
+        layout.addLayout(self.buttons_layout)
+
+
+class AddSyncFolderDialog(QDialog):
+    def __init__(self, window: "MainWindow", accounts: list):
+        super().__init__(window)
+        self.window = window
+        self.lang = window.lang
+        self.setWindowTitle(t(self.lang, "add_sync_folder_title"))
+        self.setMinimumSize(560, 420)
+        fit_window(self, 680, 560, window)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        local_row = QHBoxLayout()
+        self.local_edit = QLineEdit()
+        browse = QPushButton(t(self.lang, "btn_browse"))
+        browse.clicked.connect(self._browse)
+        local_row.addWidget(self.local_edit)
+        local_row.addWidget(browse)
+        form.addRow(t(self.lang, "sync_folder_local"), local_row)
+
+        self.account_combo = QComboBox()
+        for acc in accounts:
+            self.account_combo.addItem(
+                f"{acc.label} ({provider_label(self.lang, acc.provider)})", acc.id)
+        form.addRow(t(self.lang, "tab_accounts") + ":", self.account_combo)
+
+        self.remote_edit = QLineEdit()
+        form.addRow(t(self.lang, "sync_folder_remote"), self.remote_edit)
+
+        excludes = getattr(window.settings, "excludes", None)
+        if excludes is None:
+            excludes = list(getattr(core, "DEFAULT_EXCLUDES", []))
+        self.excludes_edit = QPlainTextEdit("\n".join(excludes))
+        self.excludes_edit.setMaximumHeight(110)
+        form.addRow(t(self.lang, "excludes_label"), self.excludes_edit)
+        layout.addLayout(form)
+        for key in ("excludes_hint", "excludes_mandatory_hint"):
+            hint = QLabel(t(self.lang, key))
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+
+        buttons = QHBoxLayout()
+        self.add_btn = QPushButton(t(self.lang, "btn_add_sync_folder"))
+        cancel = QPushButton(t(self.lang, "btn_cancel"))
+        self.add_btn.clicked.connect(self._add)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(self.add_btn)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+
+    def _browse(self):
+        chosen = QFileDialog.getExistingDirectory(
+            self, t(self.lang, "sync_folder_local"),
+            self.local_edit.text() or str(Path.home()))
+        if chosen:
+            self.local_edit.setText(chosen)
+            if not self.remote_edit.text().strip():
+                self.remote_edit.setText(Path(chosen).name)
+
+    def _add(self):
+        if not self.add_btn.isEnabled():
+            return
+        self.add_btn.setEnabled(False)
+        local = self.local_edit.text().strip()
+        remote = self.remote_edit.text().strip()
+        account_id = self.account_combo.currentData()
+        excludes = [line.strip() for line in
+                    self.excludes_edit.toPlainText().splitlines() if line.strip()]
+        if sync_mod is None or account_id is None:
+            self.add_btn.setEnabled(True)
+            self.window.show_error("err_generic", {})
+            return
+        try:
+            sync_mod.add_sync_folder(
+                self.window.paths, self.window.sync_store,
+                self.window._accounts, local, account_id, remote,
+                excludes=excludes)
+        except core.ZsSyncError as exc:
+            self.add_btn.setEnabled(True)
+            self.window.show_error(exc.key, exc.fmt)
+            return
+        except ValueError as exc:
+            self.add_btn.setEnabled(True)
+            QMessageBox.warning(self, t(self.lang, "err_title"), str(exc))
+            return
+        self.window.refresh()
+        self.accept()
+
+
+class _WizardPage(QWizardPage):
+    def __init__(self, title: str):
+        super().__init__()
+        self.setTitle(title)
+        self._complete = True
+
+    def set_complete(self, complete: bool):
+        if self._complete != complete:
+            self._complete = complete
+            self.completeChanged.emit()
+
+    def isComplete(self):  # noqa: N802 - Qt override
+        return self._complete
+
+
+
+class _ConfirmBridge(QObject):
+    """Thread-safe confirmation: worker thread asks, GUI thread answers.
+
+    The worker blocks on an Event (with timeout + cancel check), the
+    signal is queued to the GUI thread which shows the dialog. Used
+    for the OneDrive drive confirmation (name/e-mail) mid-connect.
+    """
+
+    requested = pyqtSignal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._event = threading.Event()
+        self._result = False
+        self._cancel_event = None
+
+    def ask(self, info: dict, cancel_event=None,
+            timeout: float = 600) -> bool:
+        self._event.clear()
+        self._result = False
+        self._cancel_event = cancel_event
+        self.requested.emit(dict(info or {}))
+        deadline = time.monotonic() + timeout
+        while not self._event.wait(0.1):
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            if time.monotonic() >= deadline:
+                return False
+        return self._result
+
+    def answer(self, result: bool):
+        self._result = bool(result)
+        self._event.set()
+
+class ConnectWizard(QWizard):
+    """First-run / add-account wizard: provider -> credentials -> connect
+    (worker thread, waiting state) -> done. Provider-specific fields:
+    drive/onedrive/box optional client_id/secret, mega user/password/2FA."""
+
+    def __init__(self, window: "MainWindow | None" = None, *, paths=None,
+                 settings=None, account_manager=None, lang: str | None = None,
+                 parent=None):
+        super().__init__(parent if parent is not None else window)
+        self.window = window
+        self.paths = paths or (window.paths if window else core.Paths())
+        self.settings = settings or (window.settings if window else core.Settings())
+        self.account_manager = account_manager or (
+            window.account_manager if window else None)
+        self.lang = lang or (window.lang if window else
+                             core.resolve_language(self.settings.language))
+        self._worker = None
+        self._connect_started = False
+        self._label_edited = False
+        self.connected_account = None
+        self._cancel_event = threading.Event()
+        self._cancelling = False
+        self._confirm_bridge = _ConfirmBridge(self)
+        self._confirm_bridge.requested.connect(self._confirm_drive)
+
+        self.setWindowTitle(t(self.lang, "wizard_title"))
+        self.setModal(True)
+        self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
+        self.setMinimumSize(760, 560)
+        fit_window(self, 920, 700, window)
+        self.setButtonText(QWizard.WizardButton.NextButton, t(self.lang, "btn_next"))
+        self.setButtonText(QWizard.WizardButton.BackButton, t(self.lang, "btn_back"))
+        self.setButtonText(QWizard.WizardButton.FinishButton, t(self.lang, "btn_finish"))
+        self.setButtonText(QWizard.WizardButton.CancelButton, t(self.lang, "btn_cancel"))
+
+        self.provider_page = self._build_provider_page()
+        self.credentials_page = self._build_credentials_page()
+        self.connect_page = self._build_connect_page()
+        self.done_page = self._build_done_page()
+        for page in (self.provider_page, self.credentials_page,
+                     self.connect_page, self.done_page):
+            self.addPage(page)
+        self.currentIdChanged.connect(self._page_changed)
+
+    # -- pages -------------------------------------------------------------
+    def _scrollable_page(self, title: str):
+        """Wizard page whose content scrolls instead of clipping."""
+        page = _WizardPage(title)
+        outer = QVBoxLayout(page)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+        return page, layout
+
+    def _build_provider_page(self) -> _WizardPage:
+        page, layout = self._scrollable_page(
+            t(self.lang, "wizard_provider_title"))
+        intro = QLabel(t(self.lang, "wizard_first_intro") + "\n\n"
+                       + t(self.lang, "wizard_provider_intro"))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        layout.addWidget(QLabel(t(self.lang, "provider_label")))
+        self.provider_radios: dict[str, QRadioButton] = {}
+        for provider in PROVIDER_IDS:
+            radio = QRadioButton(provider_label(self.lang, provider))
+            radio.toggled.connect(
+                lambda checked, p=provider: self._provider_toggled(p, checked))
+            self.provider_radios[provider] = radio
+            layout.addWidget(radio)
+        self.provider_radios["drive"].setChecked(True)
+        form = QFormLayout()
+        self.label_edit = QLineEdit(provider_label(self.lang, "drive"))
+        self.label_edit.textEdited.connect(lambda _text: setattr(self, "_label_edited", True))
+        form.addRow(t(self.lang, "account_label_label"), self.label_edit)
+        layout.addLayout(form)
+        hint = QLabel(t(self.lang, "wizard_label_hint"))
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addStretch(1)
+        return page
+
+    def _build_credentials_page(self) -> _WizardPage:
+        page, layout = self._scrollable_page(
+            t(self.lang, "wizard_credentials_title"))
+
+        self.oauth_group = QGroupBox()
+        oauth_layout = QVBoxLayout(self.oauth_group)
+        self.oauth_intro = QLabel()
+        self.oauth_intro.setWordWrap(True)
+        oauth_layout.addWidget(self.oauth_intro)
+        form = QFormLayout()
+        self.client_id = QLineEdit()
+        self.client_secret = QLineEdit()
+        self.client_secret.setEchoMode(QLineEdit.EchoMode.Password)
+        self.client_id_label = QLabel(t(self.lang, "wizard_client_id"))
+        self.client_secret_label = QLabel(t(self.lang, "wizard_client_secret"))
+        form.addRow(self.client_id_label, self.client_id)
+        form.addRow(self.client_secret_label, self.client_secret)
+        oauth_layout.addLayout(form)
+        # Always visible: own vs shared OAuth client (0.5.4). The
+        # shared-client rate-limit error must never be a surprise.
+        self.client_mode_label = QLabel()
+        self.client_mode_label.setWordWrap(True)
+        oauth_layout.addWidget(self.client_mode_label)
+        self.client_id.textChanged.connect(self._refresh_client_mode)
+        self.client_secret.textChanged.connect(self._refresh_client_mode)
+        self._refresh_client_mode()
+        self.oauth_hint = QLabel()
+        self.oauth_hint.setWordWrap(True)
+        oauth_layout.addWidget(self.oauth_hint)
+        # Item 49: step-by-step own-Google-client walkthrough with
+        # buttons to the exact Console pages and one-click copy of
+        # the scope / justification. Drive only.
+        self.google_steps = QGroupBox(
+            t(self.lang, "wizard_google_steps_title"))
+        steps_layout = QVBoxLayout(self.google_steps)
+        for key in ("wizard_google_why", "wizard_google_step1",
+                    "wizard_google_step2", "wizard_google_step3",
+                    "wizard_google_step4", "wizard_google_step5"):
+            label = QLabel(t(self.lang, key))
+            label.setWordWrap(True)
+            steps_layout.addWidget(label)
+        self.google_url_btns = {}
+        for name, key in (("project", "btn_open_console_project"),
+                          ("api", "btn_open_console_api"),
+                          ("consent", "btn_open_console_consent"),
+                          ("credentials",
+                           "btn_open_console_credentials")):
+            btn = QPushButton(t(self.lang, key))
+            btn.clicked.connect(
+                lambda _checked=False, n=name:
+                self._open_google_console(n))
+            self.google_url_btns[name] = btn
+            steps_layout.addWidget(btn)
+        self.copy_scope_btn = QPushButton(t(self.lang, "btn_copy_scope"))
+        self.copy_scope_btn.clicked.connect(
+            lambda: self._copy_text(core.GOOGLE_DRIVE_SCOPE))
+        steps_layout.addWidget(self.copy_scope_btn)
+        self.copy_just_btn = QPushButton(
+            t(self.lang, "btn_copy_justification"))
+        self.copy_just_btn.clicked.connect(
+            lambda: self._copy_text(core.GOOGLE_JUSTIFICATION))
+        steps_layout.addWidget(self.copy_just_btn)
+        oauth_layout.addWidget(self.google_steps)
+        self.oauth_guide_btn = QPushButton(
+            t(self.lang, "btn_oauth_guide"))
+        self.oauth_guide_btn.clicked.connect(
+            lambda: HelpDialog(self, guide_only=True).exec())
+        oauth_layout.addWidget(self.oauth_guide_btn)
+        layout.addWidget(self.oauth_group)
+
+        self.mega_group = QGroupBox(provider_label(self.lang, "mega"))
+        mega_layout = QVBoxLayout(self.mega_group)
+        mega_form = QFormLayout()
+        self.mega_user = QLineEdit()
+        self.mega_password = QLineEdit()
+        self.mega_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.mega_2fa = QLineEdit()
+        mega_form.addRow(t(self.lang, "mega_user"), self.mega_user)
+        mega_form.addRow(t(self.lang, "mega_password"), self.mega_password)
+        mega_form.addRow(t(self.lang, "mega_2fa"), self.mega_2fa)
+        mega_layout.addLayout(mega_form)
+        mega_hint = QLabel(t(self.lang, "mega_hint"))
+        mega_hint.setWordWrap(True)
+        mega_layout.addWidget(mega_hint)
+        layout.addWidget(self.mega_group)
+        layout.addStretch(1)
+        return page
+
+    def _build_connect_page(self) -> _WizardPage:
+        page, layout = self._scrollable_page(
+            t(self.lang, "wizard_connect_title"))
+        page.set_complete(False)
+        self.connect_status = QLabel(t(self.lang, "wizard_waiting"))
+        self.connect_status.setWordWrap(True)
+        layout.addWidget(self.connect_status)
+        self.retry_btn = QPushButton(t(self.lang, "btn_retry"))
+        self.retry_btn.setVisible(False)
+        self.retry_btn.clicked.connect(self._start_connect)
+        layout.addWidget(self.retry_btn)
+        self.cancel_connect_btn = QPushButton(
+            t(self.lang, "btn_cancel_connect"))
+        self.cancel_connect_btn.setVisible(False)
+        self.cancel_connect_btn.clicked.connect(self._cancel_connect)
+        layout.addWidget(self.cancel_connect_btn)
+        self.details_btn = QPushButton(t(self.lang, "btn_details"))
+        self.details_btn.setVisible(False)
+        self.details_btn.clicked.connect(self._toggle_details)
+        layout.addWidget(self.details_btn)
+        self.details_text = QPlainTextEdit()
+        self.details_text.setReadOnly(True)
+        self.details_text.setVisible(False)
+        self.details_text.setMinimumHeight(120)
+        layout.addWidget(self.details_text)
+        layout.addStretch(1)
+        return page
+
+    def _build_done_page(self) -> _WizardPage:
+        page, layout = self._scrollable_page(
+            t(self.lang, "wizard_done_title"))
+        self.done_label = QLabel(t(self.lang, "wizard_done"))
+        self.done_label.setWordWrap(True)
+        layout.addWidget(self.done_label)
+        layout.addStretch(1)
+        return page
+
+    # -- behaviour -----------------------------------------------------------
+    def selected_provider(self) -> str:
+        for provider, radio in self.provider_radios.items():
+            if radio.isChecked():
+                return provider
+        return "drive"
+
+    def set_provider(self, provider: str):
+        if provider in self.provider_radios:
+            self.provider_radios[provider].setChecked(True)
+
+    def _provider_toggled(self, provider: str, checked: bool):
+        if checked and not self._label_edited and hasattr(self, "label_edit"):
+            self.label_edit.setText(provider_label(self.lang, provider))
+
+    def _page_changed(self, page_id: int):
+        page = self.page(page_id)
+        if page is self.credentials_page:
+            self._refresh_credentials_page()
+        elif page is self.connect_page and not self._connect_started:
+            self._start_connect()
+
+    def _refresh_client_mode(self, _text=None):
+        own = bool(self.client_id.text().strip()
+                   and self.client_secret.text().strip())
+        self.client_mode_label.setText(t(
+            self.lang,
+            "wizard_client_own" if own else "wizard_client_shared"))
+
+    def _refresh_credentials_page(self):
+        provider = self.selected_provider()
+        is_mega = provider == "mega"
+        self.mega_group.setVisible(is_mega)
+        self.oauth_group.setVisible(not is_mega)
+        if not is_mega:
+            self.oauth_group.setTitle(provider_label(self.lang, provider))
+            self.oauth_intro.setText(
+                t(self.lang, f"wizard_intro_{provider}"))
+            self.oauth_guide_btn.setVisible(provider == "drive")
+            self.google_steps.setVisible(provider == "drive")
+            hint_key = {"onedrive": "onedrive_hint", "box": "box_hint"}.get(provider)
+            self.oauth_hint.setText(
+                t(self.lang, hint_key) if hint_key else t(self.lang, "wizard_client_hint"))
+
+    def validateCurrentPage(self):  # noqa: N802 - Qt override
+        page = self.currentPage()
+        if page is self.provider_page and not self.label_edit.text().strip():
+            QMessageBox.warning(self, t(self.lang, "err_title"),
+                                t(self.lang, "account_label_label"))
+            return False
+        if page is self.credentials_page:
+            if self.selected_provider() == "mega":
+                if not self.mega_user.text().strip() or not self.mega_password.text():
+                    QMessageBox.warning(self, t(self.lang, "err_title"),
+                                        t(self.lang, "mega_hint"))
+                    return False
+            elif self.selected_provider() == "drive":
+                # Item 49: format check with an understandable
+                # message; empty pair stays allowed (shared client).
+                problem = core.validate_google_client(
+                    self.client_id.text(), self.client_secret.text())
+                if problem:
+                    QMessageBox.warning(
+                        self, t(self.lang, "err_title"),
+                        t(self.lang, problem))
+                    return False
+            elif bool(self.client_id.text().strip()) != bool(self.client_secret.text().strip()):
+                QMessageBox.warning(self, t(self.lang, "err_title"),
+                                    t(self.lang, "err_client_pair"))
+                return False
+        return True
+
+    def _open_google_console(self, name: str):
+        """Open one fixed Google Cloud Console page (item 49)."""
+        url = core.GOOGLE_CONSOLE_URLS.get(name)
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _copy_text(self, text: str):
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
+        self.client_mode_label.setText(
+            t(self.lang, "copied_to_clipboard"))
+
+    def _start_connect(self):
+        try:
+            self._start_connect_inner()
+        except Exception as exc:
+            log.exception("connect start failed in wizard")
+            self._connect_started = False
+            self.cancel_connect_btn.setVisible(False)
+            self.connect_status.setText(t(self.lang, "err_generic"))
+            self.details_text.setPlainText(core.redact(
+                f"{type(exc).__name__}: {exc}")[:500])
+            self.details_btn.setVisible(True)
+            self.retry_btn.setVisible(True)
+            self.connect_page.set_complete(False)
+            if self.window is not None:
+                self.window.notify(t(self.lang, "notify_error_title"),
+                                   t(self.lang, "err_generic"))
+
+    def _start_connect_inner(self):
+        if self._worker is not None and self._worker.isRunning():
+            return  # double-click / back-forward guard
+        if self.account_manager is None:
+            self.connect_status.setText(
+                t(self.lang, "err_generic"))
+            self.retry_btn.setVisible(True)
+            return
+        self._connect_started = True
+        self._cancelling = False
+        self._cancel_event = threading.Event()
+        cancel_event = self._cancel_event
+        self.connect_page.set_complete(False)
+        self.retry_btn.setVisible(False)
+        self.details_btn.setVisible(False)
+        self.details_text.setVisible(False)
+        self.details_text.clear()
+        self.cancel_connect_btn.setVisible(True)
+        self.cancel_connect_btn.setEnabled(True)
+        back = self.button(QWizard.WizardButton.BackButton)
+        if back is not None:
+            back.setEnabled(False)
+        provider = self.selected_provider()
+        # Read every field fresh: after going back and modifying the
+        # data, the retry uses the modified values, never stale ones.
+        label = self.label_edit.text().strip() or provider_label(
+            self.lang, provider)
+        status = t(
+            self.lang,
+            "wizard_waiting_mega" if provider == "mega"
+            else "wizard_waiting")
+        if provider != "mega":
+            own = bool(self.client_id.text().strip()
+                       and self.client_secret.text().strip())
+            status += "\n\n" + t(
+                self.lang,
+                "wizard_client_own" if own else "wizard_client_shared")
+        self.connect_status.setText(status)
+        kwargs = dict(
+            client_id=self.client_id.text().strip(),
+            client_secret=self.client_secret.text().strip(),
+            user=self.mega_user.text().strip(),
+            password=self.mega_password.text(),
+            twofa=self.mega_2fa.text().strip(),
+            icon_file=find_icon(),
+            cancel_event=cancel_event,
+        )
+        if provider == "onedrive":
+            bridge = self._confirm_bridge
+            kwargs["drive_confirm"] = lambda info: bridge.ask(
+                info, cancel_event=cancel_event)
+        mgr = self.account_manager
+        self._worker = Worker(
+            lambda: mgr.connect_account(provider, label, **kwargs), self)
+        self._worker.done.connect(self._connect_done)
+        self._worker.failed.connect(self._connect_failed)
+        self._worker.start()
+
+    def _toggle_details(self):
+        self.details_text.setVisible(not self.details_text.isVisible())
+
+    def _cancel_connect(self):
+        if self._worker is not None and self._worker.isRunning():
+            self._cancelling = True
+            self._cancel_event.set()
+            self._confirm_bridge.answer(False)
+            self.cancel_connect_btn.setEnabled(False)
+            self.connect_status.setText(
+                t(self.lang, "err_connect_cancelled"))
+
+    def _confirm_drive(self, info):
+        """GUI-thread OneDrive confirmation with drive name/e-mail."""
+        name = str((info or {}).get("drive_name") or "")
+        email = str((info or {}).get("drive_email") or "")
+        if name or email:
+            text = t(self.lang, "onedrive_confirm",
+                     name=name or "?", email=email or "?")
+        else:
+            text = t(self.lang, "onedrive_confirm_unknown")
+        answer = ask_yes_no(
+            self, provider_label(self.lang, "onedrive"), text,
+            default_no=True)
+        self._confirm_bridge.answer(
+            answer)
+
+    def _clear_secrets(self):
+        for field in (self.client_secret, self.mega_password, self.mega_2fa):
+            field.clear()
+
+    def _connect_done(self, account):
+        back = self.button(QWizard.WizardButton.BackButton)
+        if back is not None:
+            back.setEnabled(True)
+        self.connected_account = account
+        self._clear_secrets()
+        self.cancel_connect_btn.setVisible(False)
+        label = getattr(account, "label", "") or self.label_edit.text()
+        self.connect_status.setText(
+            t(self.lang, "wizard_done_generic", label=label))
+        self.done_label.setText(
+            t(self.lang, "wizard_done_generic", label=label))
+        self.connect_page.set_complete(True)
+        orphan = (getattr(self.account_manager, "last_connect_info", {})
+                  or {}).get("orphan_remote")
+        if orphan and self.window is not None:
+            self.window.notify(
+                t(self.lang, "orphan_title"),
+                t(self.lang, "err_orphan_remote", remote=orphan))
+        if self.window is not None:
+            self.window.refresh()
+
+    def _connect_failed(self, key, fmt):
+        back = self.button(QWizard.WizardButton.BackButton)
+        if back is not None:
+            back.setEnabled(True)
+        self._clear_secrets()
+        self._connect_started = False  # back + modified data + retry
+        self.cancel_connect_btn.setVisible(False)
+        fmt = dict(fmt or {})
+        detail = str(fmt.pop("detail", "") or "").strip()
+        fmt.pop("log", None)  # error texts name no log file (item 23)
+        log.error("connect failed in wizard: %s", key)
+        message = t(self.lang, key, **fmt)
+        self.connect_status.setText(message)
+        if detail:
+            # Exact (already secret-redacted) reason, one click away:
+            # never only a generic "sign-in failed" (0.5.1 report).
+            self.details_text.setPlainText(detail)
+            self.details_btn.setVisible(True)
+        self.retry_btn.setVisible(True)
+        self.connect_page.set_complete(False)
+        if self._cancelling:
+            # Cancel was requested via wizard Cancel: now that the
+            # worker cleaned up, really close.
+            self._cancelling = False
+            super().reject()
+            return
+        if key not in ("err_connect_cancelled", "err_operation_busy") \
+                and self.window is not None:
+            self.window.notify(t(self.lang, "notify_error_title"), message)
+
+    def accept(self):  # noqa: D102 - Qt override
+        self._clear_secrets()
+        try:
+            updated = core.update_settings(
+                self.paths, self.settings, wizard_done=True)
+            self.settings = updated
+            if self.window is not None:
+                self.window.settings = updated
+        except (ValueError, OSError):
+            log.exception("saving wizard_done failed")
+        if self.window is not None:
+            self.window.refresh()
+        super().accept()
+
+    def reject(self):  # noqa: D102 - Qt override
+        if self._worker is not None and self._worker.isRunning():
+            # Mégse really interrupts: kill the connect worker's
+            # rclone, clean the half-made remote, then close.
+            self._cancel_connect()
+            return
+        self._clear_secrets()
+        super().reject()
+
+
+
+class TrashVersionsDialog(QDialog):
+    """Trash + earlier versions with restore (item 50).
+
+    Listing is metadata only. Restore always asks first, and a
+    name conflict is reported, never silently overwritten. Where
+    the provider API cannot do this reliably, the dialog says so
+    and offers the provider website instead.
+    """
+
+    def __init__(self, window, account):
+        super().__init__(window)
+        self.window = window
+        self.lang = window.lang
+        self.account = account
+        self._trash_items: list[dict] = []
+        self._version_items: list[dict] = []
+        self.setWindowTitle(t(self.lang, "trash_versions_title",
+                              label=account.label))
+        self.setMinimumSize(720, 540)
+        fit_window(self, 860, 640, window)
+        layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        # Trash tab
+        trash_page = QWidget()
+        trash_layout = QVBoxLayout(trash_page)
+        self.trash_list = QListWidget()
+        self.trash_list.setWordWrap(True)
+        trash_layout.addWidget(self.trash_list, 1)
+        self.restore_trash_btn = QPushButton(
+            t(self.lang, "btn_restore_selected"))
+        self.restore_trash_btn.clicked.connect(self._restore_trash)
+        trash_layout.addWidget(self.restore_trash_btn)
+        self.tabs.addTab(trash_page, t(self.lang, "tab_trash"))
+        # Versions tab
+        versions_page = QWidget()
+        versions_layout = QVBoxLayout(versions_page)
+        versions_layout.addWidget(
+            QLabel(t(self.lang, "versions_pick_file")))
+        pick_row = QHBoxLayout()
+        self.version_path = QLineEdit()
+        self.version_path.setPlaceholderText("folder/file.txt")
+        pick_row.addWidget(self.version_path, 1)
+        self.load_versions_btn = QPushButton(t(self.lang, "btn_refresh"))
+        self.load_versions_btn.clicked.connect(self._load_versions)
+        pick_row.addWidget(self.load_versions_btn)
+        versions_layout.addLayout(pick_row)
+        self.versions_list = QListWidget()
+        self.versions_list.setWordWrap(True)
+        versions_layout.addWidget(self.versions_list, 1)
+        self.restore_version_btn = QPushButton(
+            t(self.lang, "btn_restore_selected"))
+        self.restore_version_btn.clicked.connect(self._restore_version)
+        versions_layout.addWidget(self.restore_version_btn)
+        self.tabs.addTab(versions_page, t(self.lang, "tab_versions"))
+        layout.addWidget(self.tabs, 1)
+        self.status_label = QLabel()
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        close = QPushButton(t(self.lang, "btn_close"))
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        layout.addLayout(row)
+        self._load_trash()
+
+    # -- helpers -----------------------------------------------------
+    def _supported(self) -> bool:
+        return trash_mod is not None and trash_mod.supported(
+            self.account.provider)
+
+    def _fmt_item(self, item: dict) -> str:
+        name = str(item.get("name") or item.get("path")
+                   or item.get("id") or "?")
+        parts = [name]
+        size = item.get("size")
+        if isinstance(size, (int, float)) and size >= 0:
+            parts.append(core.human_size(int(size)))
+        when = item.get("deleted_at") or item.get("modified") or ""
+        if when:
+            parts.append(str(when))
+        return "  ·  ".join(parts)
+
+    def _load_trash(self):
+        caps = {}
+        if trash_mod is not None and hasattr(trash_mod, "capabilities"):
+            try:
+                caps = trash_mod.capabilities(self.account.provider)
+            except Exception:
+                caps = {}
+        if self._supported() and caps and not caps.get("trash_list"):
+            # Honest per-operation support (OneDrive: versions yes,
+            # trash list no reliable Graph API) -- web pointer for
+            # the trash tab, versions tab keeps working.
+            self.trash_list.addItem(
+                t(self.lang, "restore_unsupported"))
+            self.restore_trash_btn.setEnabled(False)
+            return
+        if not self._supported():
+            self.status_label.setText(
+                t(self.lang, "restore_unsupported"))
+            self.restore_trash_btn.setEnabled(False)
+            self.restore_version_btn.setEnabled(False)
+            self.load_versions_btn.setEnabled(False)
+            return
+        self.status_label.setText(t(self.lang, "versions_loading"))
+        mgr, acc = self.window.account_manager, self.account
+
+        def done(items):
+            self._trash_items = list(items or [])
+            self.trash_list.clear()
+            if not self._trash_items:
+                self.trash_list.addItem(t(self.lang, "trash_empty"))
+            for item in self._trash_items:
+                self.trash_list.addItem(self._fmt_item(item))
+            self.status_label.setText("")
+
+        def failed(_key, _fmt):
+            self.status_label.setText(t(self.lang, "err_trash_failed"))
+
+        self.window._run_worker(
+            lambda: trash_mod.list_trash(mgr, acc),
+            on_done=done, on_failed=failed, quiet=True)
+
+    def _load_versions(self):
+        rel = self.version_path.text().strip().strip("/")
+        if not rel or not self._supported():
+            return
+        self.status_label.setText(t(self.lang, "versions_loading"))
+        mgr, acc = self.window.account_manager, self.account
+
+        def done(items):
+            self._version_items = list(items or [])
+            self.versions_list.clear()
+            if not self._version_items:
+                self.versions_list.addItem(
+                    t(self.lang, "versions_empty"))
+            for item in self._version_items:
+                self.versions_list.addItem(self._fmt_item(
+                    dict(item, name=rel)))
+            self.status_label.setText("")
+
+        def failed(_key, _fmt):
+            self.status_label.setText(t(self.lang, "restore_failed"))
+
+        self.window._run_worker(
+            lambda: trash_mod.list_versions(mgr, acc, rel),
+            on_done=done, on_failed=failed, quiet=True)
+
+    def _report_restore(self, result, name: str):
+        status = str((result or {}).get("status") or "ok")
+        if status == "conflict":
+            QMessageBox.warning(
+                self, t(self.lang, "err_title"),
+                t(self.lang, "restore_conflict", name=name))
+        elif status in ("ok", "restored"):
+            QMessageBox.information(
+                self, "ZsSync",
+                t(self.lang, "restore_done",
+                  name=str((result or {}).get("name") or name)))
+            self._load_trash()
+        else:
+            QMessageBox.warning(
+                self, t(self.lang, "err_title"),
+                t(self.lang, "restore_failed"))
+
+    def _restore_trash(self):
+        row = self.trash_list.currentRow()
+        if row < 0 or row >= len(self._trash_items):
+            return
+        item = self._trash_items[row]
+        name = str(item.get("name") or item.get("id") or "?")
+        if not ask_yes_no(
+                self, t(self.lang, "tab_trash"),
+                t(self.lang, "restore_confirm_trash", name=name),
+                default_no=True):
+            return
+        mgr, acc = self.window.account_manager, self.account
+        self.window._run_worker(
+            lambda: trash_mod.restore_trash_item(
+                mgr, acc, str(item.get("id")), confirm=True),
+            on_done=lambda result: self._report_restore(result, name),
+            on_failed=lambda _k, _f: self._report_restore(
+                {"status": "error"}, name), quiet=True)
+
+    def _restore_version(self):
+        row = self.versions_list.currentRow()
+        rel = self.version_path.text().strip().strip("/")
+        if row < 0 or row >= len(self._version_items) or not rel:
+            return
+        item = self._version_items[row]
+        when = str(item.get("modified") or "")
+        if not ask_yes_no(
+                self, t(self.lang, "tab_versions"),
+                t(self.lang, "restore_confirm_version",
+                  name=rel, when=when), default_no=True):
+            return
+        mgr, acc = self.window.account_manager, self.account
+        version_id = str(item.get("version_id") or item.get("id"))
+        overwrite = self.account.provider == "onedrive"
+        self.window._run_worker(
+            lambda: trash_mod.restore_version(
+                mgr, acc, rel, version_id, confirm=True,
+                overwrite=overwrite),
+            on_done=lambda result: self._report_restore(result, rel),
+            on_failed=lambda _k, _f: self._report_restore(
+                {"status": "error"}, rel), quiet=True)
+
+
+class _SleepBridge(QObject):
+    """Reader thread -> GUI thread for PrepareForSleep (item 52)."""
+
+    prepare = pyqtSignal(bool)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, paths: core.Paths, settings: core.Settings,
+                 manager=None, account_manager=None, sync_store=None,
+                 background: bool = False):
+        super().__init__()
+        self.paths = paths
+        self.settings = settings
+        self.manager = manager  # legacy stage-1 manager, may be None
+        if account_manager is None and accounts_mod is not None:
+            try:
+                account_manager = accounts_mod.AccountManager(paths, settings)
+            except Exception:
+                log.exception("AccountManager creation failed")
+        self.account_manager = account_manager
+        if sync_store is None and sync_mod is not None:
+            try:
+                sync_store = sync_mod.SyncFolderStore(paths)
+            except Exception:
+                log.exception("SyncFolderStore creation failed")
+        self.sync_store = sync_store
+        self.lang = core.resolve_language(settings.language)
+        self.background = background
+        self._workers: list[Worker] = []
+        self._busy: set[str] = set()  # operation keys, double-click guard
+        self._quitting = False
+        self._accounts: list = []
+        self._folders: list = []
+        self._conflicts: list[dict] = []
+        self._about_cache: dict[str, dict | None] = {}
+        # Honest state cache: unknown until the background check
+        # answers; a failed check shows an error, never a false
+        # "connected".
+        self._state_cache: dict[str, object] = {}
+        self._account_errors: dict[str, str] = {}
+        self._folder_errors: dict[str, str] = {}
+        self._storage_report: dict | None = None
+        self._orphan_remotes: list[str] = []
+        self._thumbnail_pref = "unknown"
+        self._emblem_failed = False
+        self._emblem_busy: set[str] = set()
+        self._auto_failures: dict[str, int] = {}
+        self._auto_next_retry: dict[str, float] = {}
+        self._auto_notified: set[str] = set()
+        self._battery_paused = False
+        self._battery: dict = {}
+        self._network_was_online: bool | None = None
+        self._last_wall = time.time()
+        self._last_mono = time.monotonic()
+        self._interrupted_offered = False
+        self._state_worker_running = False
+        self._conflicts_worker_running = False
+        self._storage_worker_running = False
+        self._storage_refreshed_at = 0.0
+        self._auto_mount_done = False
+        self._app_prefs = load_app_prefs(paths)
+        self._duplicate_mounts: set[str] = set()
+        self._duplicate_offered = False
+        # Running syncs by folder id: {automatic, cancel_event, folder,
+        # account, stopped_reason} -- battery/sleep stop them (19).
+        self._running_syncs: dict[str, dict] = {}
+        # Item 47 sleep handling: delay inhibitor fd, preparation
+        # generation (sleep abort), and mounts to restore on wake.
+        self._sleep_inhibitor_fd = None
+        self._sleep_watch_ok = False
+        self._sleeping = False
+        self._sleep_preparing = False
+        self._sleep_generation = 0
+        self._sleep_remount_ids: set[str] = set()
+        self._pin_refresh_at = 0.0
+        self._update_notified_version = ""
+        self._pin_conflicts_notified: set[str] = set()
+
+        icon = find_icon()
+        self.setWindowIcon(app_qicon())
+        self.setMinimumSize(920, 600)
+        fit_window(self, 1220, 800)
+
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        top = QHBoxLayout()
+        self.summary_label = QLabel()
+        self.summary_label.setWordWrap(True)
+        top.addWidget(self.summary_label, 1)
+        self.wizard_btn = QPushButton()
+        self.settings_btn = QPushButton()
+        self.help_btn = QPushButton()
+        self.about_btn = QPushButton()
+        self.wizard_btn.clicked.connect(self._open_wizard)
+        self.settings_btn.clicked.connect(self._open_settings)
+        self.help_btn.clicked.connect(
+            lambda: HelpDialog(self).exec())
+        self.about_btn.clicked.connect(
+            lambda: AboutDialog(self).exec())
+        top.addWidget(self.wizard_btn)
+        top.addWidget(self.help_btn)
+        top.addWidget(self.about_btn)
+        top.addWidget(self.settings_btn)
+        layout.addLayout(top)
+        # Item 48: update banner, hidden until a newer release is
+        # known. Link only; nothing downloads by itself.
+        self.update_label = QLabel()
+        self.update_label.setWordWrap(True)
+        self.update_label.setVisible(False)
+        self.update_btn = QPushButton()
+        self.update_btn.setVisible(False)
+        self.update_btn.clicked.connect(self._open_release_page)
+        self._release_url = ""
+        update_row = QHBoxLayout()
+        update_row.addWidget(self.update_label, 1)
+        update_row.addWidget(self.update_btn)
+        layout.addLayout(update_row)
+
+        self.tabs = QTabWidget()
+        self.accounts_tab = self._build_accounts_tab()
+        self.files_tab = self._build_files_tab()
+        self.sync_tab = self._build_sync_tab()
+        self.activity_tab = self._build_activity_tab()
+        self.tabs.addTab(self.accounts_tab, "")
+        self.tabs.addTab(self.files_tab, "")
+        self.tabs.addTab(self.sync_tab, "")
+        self.tabs.addTab(self.activity_tab, "")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        layout.addWidget(self.tabs, 1)
+
+        self.storage_label = QLabel()
+        self.storage_label.setWordWrap(True)
+        self.info_label = QLabel()
+        self.info_label.setWordWrap(True)
+        self.warn_label = QLabel()
+        self.warn_label.setWordWrap(True)
+        # Bottom status/warning texts live in a scroll area with a
+        # font-scaled minimum height: at 1.2 text scale the warning
+        # was clipped at the window bottom (item 30).
+        bottom = QWidget()
+        bottom_layout = QVBoxLayout(bottom)
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.addWidget(self.storage_label)
+        bottom_layout.addWidget(self.info_label)
+        bottom_layout.addWidget(self.warn_label)
+        self._bottom_scroll = QScrollArea()
+        self._bottom_scroll.setWidgetResizable(True)
+        self._bottom_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._bottom_scroll.setWidget(bottom)
+        line = max(18, self.fontMetrics().height())
+        self._bottom_scroll.setMinimumHeight(3 * line)
+        self._bottom_scroll.setMaximumHeight(6 * line)
+        layout.addWidget(self._bottom_scroll)
+        self.setCentralWidget(central)
+
+        self.tray = None
+        self._setup_tray(icon)
+
+        # Cheap periodic checks on slow timers, all heavy work in
+        # workers: state (15s), environment/auto (60s), emblems (5min).
+        # Nothing here reads cloud file contents, so no download can
+        # be triggered by a timer.
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh_states_light)
+        self._timer.start(30_000)  # item 44: half the wake-ups
+        self._env_timer = QTimer(self)
+        self._env_timer.timeout.connect(self._env_tick)
+        self._env_timer.start(60_000)
+        self._emblem_timer = QTimer(self)
+        self._emblem_timer.timeout.connect(self._refresh_all_emblems)
+        self._emblem_timer.start(300_000)
+        self._setup_sleep_watch()
+
+        self.retranslate()
+        self.refresh()
+        self._refresh_about_async()
+        self._refresh_thumbnail_pref_async()
+        # Startup automatic behaviour, slightly deferred so the window
+        # (or tray) exists first; failures are reported, never looped.
+        self._startup_timer = QTimer(self)
+        self._startup_timer.setSingleShot(True)
+        self._startup_timer.timeout.connect(self._startup_auto)
+        self._startup_timer.start(1500)
+
+    # -- tab construction ----------------------------------------------------
+    def _button_column(self, buttons: list[QPushButton]) -> QWidget:
+        """Button column wide enough for its longest label.
+
+        Buttons expand to the column width and the column keeps a
+        font-aware minimum, so labels are never clipped ("Add acc…"
+        in 0.5.1) even with larger type or longer translations.
+        """
+        holder = QWidget()
+        column = QVBoxLayout(holder)
+        column.setContentsMargins(0, 0, 0, 0)
+        widest = 0
+        for btn in buttons:
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding,
+                              QSizePolicy.Policy.Fixed)
+            widest = max(widest, btn.sizeHint().width())
+            column.addWidget(btn)
+        column.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(holder)
+        if not hasattr(self, "_button_columns"):
+            self._button_columns = []
+        self._button_columns.append((holder, scroll, buttons))
+        self._size_button_column(holder, scroll, buttons)
+        return scroll
+
+    @staticmethod
+    def _size_button_column(holder, scroll, buttons):
+        # Buttons are created empty and labelled later (language),
+        # so width is (re)computed from the actual labels, plus
+        # room for the vertical scrollbar (item 9 clipping).
+        widest = max((btn.sizeHint().width() for btn in buttons),
+                     default=0)
+        holder.setMinimumWidth(max(320, widest + 16))
+        holder.setMaximumWidth(max(420, widest + 32))
+        scroll.setMinimumWidth(max(340, widest + 40))
+        scroll.setMaximumWidth(max(440, widest + 56))
+
+    def _build_accounts_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QHBoxLayout(tab)
+        self.accounts_list = QListWidget()
+        self.accounts_list.setWordWrap(True)
+        self.accounts_list.setMinimumWidth(380)
+        self.accounts_list.currentItemChanged.connect(
+            lambda *_: self._update_account_buttons())
+        layout.addWidget(self.accounts_list, 1)
+        self.add_account_btn = QPushButton()
+        self.add_crypt_btn = QPushButton()
+        self.mount_btn = QPushButton()
+        self.unmount_btn = QPushButton()
+        self.open_btn = QPushButton()
+        self.share_btn = QPushButton()
+        self.unshare_btn = QPushButton()
+        self.trash_btn = QPushButton()
+        self.remove_account_btn = QPushButton()
+        self.orphan_btn = QPushButton()
+        self.refresh_accounts_btn = QPushButton()
+        self.add_account_btn.clicked.connect(self._open_wizard)
+        self.add_crypt_btn.clicked.connect(self._add_crypt)
+        self.mount_btn.clicked.connect(self._mount_selected)
+        self.unmount_btn.clicked.connect(self._unmount_selected)
+        self.open_btn.clicked.connect(self._open_selected_folder)
+        self.share_btn.clicked.connect(self._share_selected)
+        self.unshare_btn.clicked.connect(self._unshare_selected)
+        self.trash_btn.clicked.connect(self._trash_selected)
+        self.remove_account_btn.clicked.connect(self._remove_selected_account)
+        self.orphan_btn.clicked.connect(self._orphans_dialog)
+        self.refresh_accounts_btn.clicked.connect(self._refresh_all_with_about)
+        layout.addWidget(self._button_column([
+            self.add_account_btn, self.add_crypt_btn, self.mount_btn,
+            self.unmount_btn, self.open_btn, self.share_btn,
+            self.unshare_btn, self.trash_btn, self.remove_account_btn,
+            self.orphan_btn, self.refresh_accounts_btn]))
+        return tab
+
+    def _build_files_tab(self) -> QWidget:
+        """File browser for the mounted folder (items 16, 35, 37).
+
+        Columns with icons and cloud/on-device state, folder
+        navigation and search. Listing reads metadata only
+        (names/sizes/dates + local cache existence) in a worker --
+        opening this tab, navigating or searching downloads nothing.
+        A file downloads only when the user opens it.
+        """
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        self.files_intro = QLabel()
+        self.files_intro.setWordWrap(True)
+        layout.addWidget(self.files_intro)
+        row = QHBoxLayout()
+        self.files_account_label = QLabel()
+        self.files_account_combo = QComboBox()
+        self.files_account_combo.currentIndexChanged.connect(
+            lambda *_: self._files_account_changed())
+        row.addWidget(self.files_account_label)
+        row.addWidget(self.files_account_combo, 1)
+        layout.addLayout(row)
+        nav = QHBoxLayout()
+        self.files_up_btn = QPushButton()
+        self.files_up_btn.clicked.connect(self._files_up)
+        self.files_home_btn = QPushButton()
+        self.files_home_btn.clicked.connect(self._files_home)
+        self.files_path_label = QLabel()
+        self.files_path_label.setWordWrap(True)
+        self.files_search = QLineEdit()
+        self.files_search.textChanged.connect(self._files_filter)
+        nav.addWidget(self.files_up_btn)
+        nav.addWidget(self.files_home_btn)
+        nav.addWidget(self.files_path_label, 1)
+        nav.addWidget(self.files_search, 1)
+        layout.addLayout(nav)
+        self.files_tree = QTreeWidget()
+        self.files_tree.setColumnCount(4)
+        self.files_tree.setRootIsDecorated(False)
+        self.files_tree.setAlternatingRowColors(True)
+        self.files_tree.setSortingEnabled(True)
+        self.files_tree.setIconSize(QSize(32, 32))
+        self.files_tree.itemDoubleClicked.connect(self._files_activated)
+        layout.addWidget(self.files_tree, 1)
+        # Backwards-compatible alias (older code/tests).
+        self.files_list = self.files_tree
+        self.files_status_label = QLabel()
+        self.files_status_label.setWordWrap(True)
+        layout.addWidget(self.files_status_label)
+        self.files_times_label = QLabel()
+        self.files_times_label.setWordWrap(True)
+        layout.addWidget(self.files_times_label)
+        buttons = QHBoxLayout()
+        self.files_sync_btn = QPushButton()
+        self.files_sync_btn.clicked.connect(self._files_sync_now)
+        self.files_refresh_btn = QPushButton()
+        self.files_refresh_btn.clicked.connect(
+            lambda: self._refresh_files_tab(feedback=True))
+        self.files_open_btn = QPushButton()
+        self.files_open_btn.clicked.connect(self._files_open_folder)
+        buttons.addWidget(self.files_sync_btn)
+        buttons.addWidget(self.files_refresh_btn)
+        buttons.addWidget(self.files_open_btn)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        self._files_worker_running = False
+        self._files_rel = ""          # current folder inside account
+        self._files_rows: list = []
+        return tab
+
+    def _files_account(self):
+        account_id = self.files_account_combo.currentData()
+        return self._account_by_id(account_id) if account_id else None
+
+    def _files_account_changed(self):
+        self._files_rel = ""
+        self._refresh_files_tab()
+
+    def _files_up(self):
+        if self._files_rel:
+            self._files_rel = self._files_rel.rpartition("/")[0]
+            self._refresh_files_tab(feedback=True)
+
+    def _files_home(self):
+        self._files_rel = ""
+        self._refresh_files_tab(feedback=True)
+
+    def _files_filter(self, text: str):
+        needle = (text or "").casefold()
+        for i in range(self.files_tree.topLevelItemCount()):
+            item = self.files_tree.topLevelItem(i)
+            item.setHidden(bool(needle)
+                           and needle not in item.text(0).casefold())
+
+    def _files_activated(self, item, _column=0):
+        rel = item.data(0, Qt.ItemDataRole.UserRole)
+        if not rel:
+            return
+        acc = self._files_account()
+        if acc is None:
+            return
+        if item.data(0, Qt.ItemDataRole.UserRole + 1):  # is_dir
+            self._files_rel = rel
+            self._refresh_files_tab(feedback=True)
+        else:
+            # Explicit user open: this is the one action that may
+            # download the file (files on demand).
+            target = account_mount_path(acc) / rel
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    def _refresh_files_combo(self):
+        current = self.files_account_combo.currentData()
+        self.files_account_combo.blockSignals(True)
+        self.files_account_combo.clear()
+        for acc in self._accounts:
+            self.files_account_combo.addItem(
+                f"{acc.label} ({provider_label(self.lang, acc.provider)})",
+                acc.id)
+        index = self.files_account_combo.findData(current)
+        self.files_account_combo.setCurrentIndex(max(index, 0))
+        self.files_account_combo.blockSignals(False)
+
+    def _files_times_text(self, acc) -> str:
+        last = None
+        for folder in self._folders:
+            if acc is not None and folder.account_id == acc.id \
+                    and getattr(folder, "last_sync", None):
+                last = max(last or 0, folder.last_sync)
+        entries = read_activity_entries(self.paths, limit=50)
+        for entry in entries:
+            if entry.get("ts"):
+                last = max(last or 0, float(entry["ts"]))
+                break
+        last_text = (format_ts(last) if last
+                     else t(self.lang, "files_never"))
+        lines = [t(self.lang, "files_last_sync", when=last_text)]
+        interval = int(getattr(self.settings,
+                               "auto_sync_interval_minutes", 15))
+        if getattr(self.settings, "auto_sync", True) and last \
+                and any(f.account_id == (acc.id if acc else None)
+                        for f in self._folders):
+            lines.append(t(self.lang, "files_next_sync",
+                           when=format_ts(last + interval * 60)))
+        else:
+            lines.append(t(self.lang, "files_next_unknown"))
+        poll_min = int(self.settings.poll_interval_minutes)
+        if acc is not None and acc.provider in core.POLL_CAPABLE_PROVIDERS \
+                and poll_min <= 5:
+            lines.append(t(self.lang, "files_cloud_check_fast",
+                           seconds=30))
+        else:
+            lines.append(t(self.lang, "files_cloud_check",
+                           minutes=poll_min))
+        return "\n".join(lines)
+
+    def _files_set_headers(self):
+        self.files_tree.setHeaderLabels([
+            t(self.lang, "files_col_name"),
+            t(self.lang, "files_col_size"),
+            t(self.lang, "files_col_modified"),
+            t(self.lang, "files_col_state")])
+
+    def _files_show_message(self, text: str):
+        self.files_tree.clear()
+        item = QTreeWidgetItem([text, "", "", ""])
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        self.files_tree.addTopLevelItem(item)
+
+    def _refresh_files_tab(self, feedback: bool = False):
+        if not hasattr(self, "files_tree"):
+            return
+        self._load_accounts()
+        self._load_folders()
+        self._refresh_files_combo()
+        self._files_set_headers()
+        acc = self._files_account()
+        self.files_times_label.setText(self._files_times_text(acc))
+        self.files_sync_btn.setEnabled(acc is not None)
+        self.files_open_btn.setEnabled(acc is not None)
+        self.files_up_btn.setEnabled(bool(self._files_rel))
+        self.files_path_label.setText(
+            self._files_rel or t(self.lang, "files_path_root"))
+        if acc is None:
+            self._files_show_message(t(self.lang, "accounts_empty"))
+            return
+        if self._state_cache.get(acc.id) != core.State.MOUNTED:
+            self._files_show_message(t(self.lang, "files_not_mounted"))
+            if feedback:
+                self.files_status_label.setText(
+                    t(self.lang, "files_not_mounted"))
+            return
+        if self._files_worker_running:
+            if feedback:
+                self.files_status_label.setText(
+                    t(self.lang, "files_refreshing"))
+            return
+        self._files_worker_running = True
+        if feedback:
+            self.files_status_label.setText(
+                t(self.lang, "files_refreshing"))
+            self.files_refresh_btn.setEnabled(False)
+        root = account_mount_path(acc)
+        rel = self._files_rel
+        paths = self.paths
+
+        def job():
+            rows = []
+            base = root / rel if rel else root
+            try:
+                entries = sorted(
+                    base.iterdir(),
+                    key=lambda e: (not e.is_dir(), e.name.casefold()))
+            except OSError:
+                return None
+            for entry in entries[:1000]:
+                if entry.is_symlink():
+                    continue
+                try:
+                    stat = entry.stat()
+                    is_dir = entry.is_dir()
+                except OSError:
+                    continue
+                entry_rel = f"{rel}/{entry.name}" if rel else entry.name
+                cached = False
+                if not is_dir and sync_mod is not None:
+                    try:
+                        cached = bool(sync_mod.is_cached(
+                            paths, acc, entry_rel,
+                            expected_size=stat.st_size))
+                    except Exception:
+                        cached = False
+                rows.append((entry.name, entry_rel, is_dir,
+                             stat.st_size, stat.st_mtime, cached))
+            return rows
+
+        def done(rows):
+            self._files_worker_running = False
+            self.files_refresh_btn.setEnabled(True)
+            if rows is None:
+                self._files_show_message(
+                    t(self.lang, "files_refresh_failed"))
+                self.files_status_label.setText(
+                    t(self.lang, "files_refresh_failed"))
+                return
+            self._files_rows = rows
+            self.files_tree.setSortingEnabled(False)
+            self.files_tree.clear()
+            if not rows:
+                self._files_show_message(t(self.lang, "files_empty"))
+            folder_icon = QIcon.fromTheme("folder")
+            file_icon = QIcon.fromTheme("text-x-generic")
+            for name, entry_rel, is_dir, size, mtime, cached in rows:
+                if is_dir:
+                    state = t(self.lang, "files_state_folder")
+                    size_text = ""
+                elif cached:
+                    state = t(self.lang, "files_state_cached")
+                    size_text = core.human_size(size)
+                else:
+                    state = t(self.lang, "files_state_cloud")
+                    size_text = core.human_size(size)
+                item = QTreeWidgetItem(
+                    [name, size_text, format_ts(mtime), state])
+                item.setIcon(0, folder_icon if is_dir else file_icon)
+                item.setData(0, Qt.ItemDataRole.UserRole, entry_rel)
+                item.setData(0, Qt.ItemDataRole.UserRole + 1, is_dir)
+                item.setTextAlignment(
+                    1, Qt.AlignmentFlag.AlignRight
+                    | Qt.AlignmentFlag.AlignVCenter)
+                self.files_tree.addTopLevelItem(item)
+            self.files_tree.setSortingEnabled(True)
+            header = self.files_tree.header()
+            header.setSectionResizeMode(
+                0, QHeaderView.ResizeMode.Stretch)
+            for col, width in ((1, 100), (2, 160), (3, 200)):
+                header.setSectionResizeMode(
+                    col, QHeaderView.ResizeMode.Fixed)
+                self.files_tree.setColumnWidth(col, width)
+            self._files_filter(self.files_search.text())
+            self.files_times_label.setText(self._files_times_text(acc))
+            self._files_fetch_thumbnails(acc, rows)
+            if feedback:
+                self.files_status_label.setText(t(
+                    self.lang, "files_refreshed",
+                    when=format_ts(time.time()), count=len(rows)))
+
+        def failed(_key, _fmt):
+            self._files_worker_running = False
+            self.files_refresh_btn.setEnabled(True)
+            self.files_status_label.setText(
+                t(self.lang, "files_refresh_failed"))
+
+        worker = Worker(job, self)
+        self._workers.append(worker)
+        worker.done.connect(
+            lambda r: (self._workers.remove(worker), done(r)))
+        worker.failed.connect(
+            lambda k, f: (self._workers.remove(worker), failed(k, f)))
+        worker.start()
+
+
+    def _files_fetch_thumbnails(self, acc, rows):
+        """Provider thumbnails for the Files tab (item 42).
+
+        Small preview images from Google Drive / OneDrive APIs in
+        a worker thread. The whole file is never downloaded for a
+        preview; other providers keep the generic icon, honestly.
+        The same small bytes also become the file's gvfs
+        custom-icon inside the mount (item 46, toggleable, default
+        on) so Nemo icon view shows a preview without any
+        system-wide thumbnailer and without touching local files.
+        """
+        manager = self.account_manager
+        if manager is None or acc is None or acc.provider not in \
+                ("drive", "onedrive"):
+            return
+        if not hasattr(manager, "provider_thumbnails"):
+            return
+        rels = [rel for _n, rel, is_dir, _s, _m, _c in rows
+                if not is_dir]
+        if not rels:
+            return
+        items = {}
+        for i in range(self.files_tree.topLevelItemCount()):
+            item = self.files_tree.topLevelItem(i)
+            rel = item.data(0, Qt.ItemDataRole.UserRole)
+            if rel:
+                items[rel] = item
+
+        paths = self.paths
+        custom_icon = bool(self._app_prefs.get("nemo_custom_icon",
+                                               True))
+
+        def job():
+            thumbs = manager.provider_thumbnails(acc, rels)
+            if custom_icon and thumbs:
+                try:
+                    apply_custom_icons(paths, acc, rows, thumbs)
+                except Exception:
+                    log.exception("custom-icon apply failed")
+            return thumbs
+
+        def done(thumbs):
+            for rel, data in (thumbs or {}).items():
+                item = items.get(rel)
+                if item is None:
+                    continue
+                pixmap = QPixmap()
+                if pixmap.loadFromData(data):
+                    item.setIcon(0, QIcon(pixmap.scaled(
+                        32, 32, Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation)))
+
+        worker = Worker(job, self)
+        self._workers.append(worker)
+        worker.done.connect(
+            lambda r: (self._workers.remove(worker), done(r)))
+        worker.failed.connect(
+            lambda k, f: self._workers.remove(worker))
+        worker.start()
+
+    def _files_open_folder(self):
+        acc = self._files_account()
+        if acc is None:
+            return
+        target = account_mount_path(acc)
+        if self._files_rel:
+            target = target / self._files_rel
+        ok = QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(target)))
+        self.files_status_label.setText(t(
+            self.lang,
+            "files_opened" if ok else "files_open_failed",
+            path=str(target)))
+
+    def _files_sync_now(self):
+        """Immediate sync / cloud check with visible feedback (37).
+
+        Sync folders run a real sync; without one, the mounted
+        folder is live, so the button re-checks emblems/metadata
+        and refreshes the listing -- and says so, instead of the
+        old silent no-op reported live.
+        """
+        acc = self._files_account()
+        if acc is None:
+            return
+        self.files_status_label.setText(
+            t(self.lang, "files_syncing"))
+        folders = [f for f in self._folders if f.account_id == acc.id]
+        if not folders:
+            self._refresh_emblems_async(acc)
+            self._refresh_files_tab(feedback=False)
+            self.files_status_label.setText(t(
+                self.lang, "files_sync_no_folder",
+                when=format_ts(time.time())))
+            return
+        for folder in folders:
+            if self._folder_needs_preview(folder):
+                self._preview_selected(approve_flow=True,
+                                       folder=folder, acc=acc)
+            else:
+                self._run_sync(folder, acc, approved=False)
+        self.files_status_label.setText(t(
+            self.lang, "files_sync_done",
+            when=format_ts(time.time())))
+
+    def _build_sync_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QHBoxLayout(tab)
+        self.sync_list = QListWidget()
+        self.sync_list.setWordWrap(True)
+        self.sync_list.setMinimumWidth(380)
+        self.sync_list.currentItemChanged.connect(
+            lambda *_: self._update_sync_buttons())
+        layout.addWidget(self.sync_list, 1)
+        self.add_sync_btn = QPushButton()
+        self.preview_btn = QPushButton()
+        self.sync_now_btn = QPushButton()
+        self.backups_btn = QPushButton()
+        self.remove_sync_btn = QPushButton()
+        self.refresh_sync_btn = QPushButton()
+        self.add_sync_btn.clicked.connect(self._add_sync_folder)
+        self.preview_btn.clicked.connect(lambda: self._preview_selected(approve_flow=False))
+        self.sync_now_btn.clicked.connect(self._sync_selected)
+        self.backups_btn.clicked.connect(self._backups_selected)
+        self.remove_sync_btn.clicked.connect(self._remove_selected_sync_folder)
+        self.refresh_sync_btn.clicked.connect(self.refresh)
+        layout.addWidget(self._button_column([
+            self.add_sync_btn, self.preview_btn, self.sync_now_btn,
+            self.backups_btn, self.remove_sync_btn, self.refresh_sync_btn]))
+        return tab
+
+    def _build_activity_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        self.activity_tabs = QTabWidget()
+        activity_page = QWidget()
+        activity_layout = QVBoxLayout(activity_page)
+        self.activity_list = QListWidget()
+        self.activity_list.setWordWrap(True)
+        activity_layout.addWidget(self.activity_list, 1)
+        row = QHBoxLayout()
+        self.refresh_activity_btn = QPushButton()
+        self.refresh_activity_btn.clicked.connect(self.refresh)
+        self.lock_cleanup_btn = QPushButton()
+        self.lock_cleanup_btn.clicked.connect(self._lock_cleanup)
+        self.cache_details_btn = QPushButton()
+        self.cache_details_btn.clicked.connect(self._cache_details)
+        self.cache_clear_btn = QPushButton()
+        self.cache_clear_btn.clicked.connect(self._cache_clear)
+        row.addWidget(self.refresh_activity_btn)
+        row.addWidget(self.lock_cleanup_btn)
+        row.addWidget(self.cache_details_btn)
+        row.addWidget(self.cache_clear_btn)
+        activity_layout.addLayout(row)
+        self.activity_tabs.addTab(activity_page, "")
+
+        conflicts_page = QWidget()
+        conflicts_layout = QVBoxLayout(conflicts_page)
+        self.conflicts_intro = QLabel()
+        self.conflicts_intro.setWordWrap(True)
+        conflicts_layout.addWidget(self.conflicts_intro)
+        self.conflicts_list = QListWidget()
+        self.conflicts_list.setWordWrap(True)
+        self.conflicts_list.currentItemChanged.connect(
+            lambda *_: self._update_conflict_buttons())
+        conflicts_layout.addWidget(self.conflicts_list, 1)
+        row = QHBoxLayout()
+        self.keep_original_btn = QPushButton()
+        self.keep_conflict_btn = QPushButton()
+        self.refresh_conflicts_btn = QPushButton()
+        self.keep_original_btn.clicked.connect(lambda: self._resolve_selected("original"))
+        self.keep_conflict_btn.clicked.connect(lambda: self._resolve_selected("conflict"))
+        self.refresh_conflicts_btn.clicked.connect(self.refresh)
+        row.addWidget(self.keep_original_btn)
+        row.addWidget(self.keep_conflict_btn)
+        row.addWidget(self.refresh_conflicts_btn)
+        conflicts_layout.addLayout(row)
+        self.activity_tabs.addTab(conflicts_page, "")
+
+        layout.addWidget(self.activity_tabs, 1)
+        return tab
+
+    # -- language --------------------------------------------------------------
+    def apply_language(self):
+        self.lang = core.resolve_language(self.settings.language)
+        self.retranslate()
+        for holder, scroll, buttons in getattr(
+                self, "_button_columns", []):
+            self._size_button_column(holder, scroll, buttons)
+        self.refresh()
+
+    def retranslate(self):
+        lang = self.lang
+        self.setWindowTitle(t(lang, "window_title2"))
+        self.tabs.setTabText(0, t(lang, "tab_accounts"))
+        self.tabs.setTabText(1, t(lang, "tab_files"))
+        self.tabs.setTabText(2, t(lang, "tab_sync_folders"))
+        self.tabs.setTabText(3, t(lang, "tab_activity"))
+        self.files_intro.setText(t(lang, "files_intro"))
+        self.files_account_label.setText(t(lang, "files_account"))
+        self.files_sync_btn.setText(t(lang, "btn_sync_now"))
+        self.files_refresh_btn.setText(t(lang, "btn_refresh"))
+        self.files_open_btn.setText(t(lang, "btn_open_in_files"))
+        self.files_up_btn.setText(t(lang, "files_up"))
+        self.files_home_btn.setText(t(lang, "files_home"))
+        self.files_search.setPlaceholderText(t(lang, "files_search"))
+        self._files_set_headers()
+        self.activity_tabs.setTabText(0, t(lang, "tab_activity"))
+        self.activity_tabs.setTabText(1, t(lang, "tab_conflicts"))
+        self.wizard_btn.setText(t(lang, "btn_wizard"))
+        self.settings_btn.setText(t(lang, "btn_settings"))
+        self.help_btn.setText(t(lang, "btn_help"))
+        self.about_btn.setText(t(lang, "btn_about"))
+        self.add_account_btn.setText(t(lang, "btn_add_account"))
+        self.add_crypt_btn.setText(t(lang, "btn_add_crypt"))
+        self.mount_btn.setText(t(lang, "btn_mount"))
+        self.unmount_btn.setText(t(lang, "btn_unmount"))
+        self.open_btn.setText(t(lang, "btn_open_folder"))
+        self.share_btn.setText(t(lang, "btn_share_link"))
+        self.unshare_btn.setText(t(lang, "btn_unshare"))
+        self.orphan_btn.setText(t(lang, "btn_orphan_remotes"))
+        self.trash_btn.setText(t(lang, "btn_trash_versions"))
+        self.remove_account_btn.setText(t(lang, "btn_remove_account"))
+        self.refresh_accounts_btn.setText(t(lang, "btn_refresh"))
+        self.add_sync_btn.setText(t(lang, "btn_add_sync_folder"))
+        self.preview_btn.setText(t(lang, "btn_preview"))
+        self.sync_now_btn.setText(t(lang, "btn_sync_now"))
+        self.backups_btn.setText(t(lang, "btn_backups"))
+        self.remove_sync_btn.setText(t(lang, "btn_remove_sync_folder"))
+        self.refresh_sync_btn.setText(t(lang, "btn_refresh"))
+        self.refresh_activity_btn.setText(t(lang, "btn_refresh"))
+        self.lock_cleanup_btn.setText(t(lang, "btn_lock_cleanup"))
+        self.cache_details_btn.setText(t(lang, "btn_cache_details"))
+        self.cache_clear_btn.setText(t(lang, "btn_cache_clear"))
+        self.refresh_conflicts_btn.setText(t(lang, "btn_refresh"))
+        self.keep_original_btn.setText(t(lang, "btn_resolve_keep_original"))
+        self.keep_conflict_btn.setText(t(lang, "btn_resolve_keep_conflict"))
+        self.conflicts_intro.setText(t(lang, "conflicts_intro"))
+        self.info_label.setText(
+            t(lang, "info_no_download") + " " + t(lang, "info_pinned_offline"))
+        if self.tray is not None:
+            self.tray_show_action.setText(t(lang, "btn_show"))
+            self.tray_settings_action.setText(t(lang, "btn_settings"))
+            self.tray_quit_action.setText(t(lang, "btn_quit"))
+
+    # -- tray / notifications ----------------------------------------------------
+    def _setup_tray(self, icon):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = None  # headless / no tray: window-only mode, no crash
+            return
+        self.tray = QSystemTrayIcon(app_qicon(), self)
+        menu = QMenu()
+        self.tray_show_action = QAction(t(self.lang, "btn_show"), self)
+        self.tray_settings_action = QAction(t(self.lang, "btn_settings"), self)
+        self.tray_quit_action = QAction(t(self.lang, "btn_quit"), self)
+        self.tray_show_action.triggered.connect(self.show_and_raise)
+        self.tray_settings_action.triggered.connect(self._open_settings)
+        self.tray_quit_action.triggered.connect(self.quit_app)
+        menu.addAction(self.tray_show_action)
+        menu.addAction(self.tray_settings_action)
+        menu.addAction(self.tray_quit_action)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda reason: self.show_and_raise()
+            if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
+        self.tray.show()
+
+    def show_and_raise(self):
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+
+    # -- update notification (item 48) -----------------------------------
+    def _open_release_page(self):
+        if self._release_url.startswith(
+                "https://github.com/zstari/ZsSync"):
+            QDesktopServices.openUrl(QUrl(self._release_url))
+
+    def check_for_updates(self, manual: bool = False):
+        """Daily at most automatically; manual always allowed.
+
+        No telemetry: one GET to the GitHub Releases API asking for
+        the latest version number. Failure is silent unless manual.
+        """
+        if update_mod is None:
+            if manual:
+                QMessageBox.warning(
+                    self, t(self.lang, "err_title"),
+                    t(self.lang, "update_check_failed"))
+            return
+        if "update-check" in self._busy:
+            return
+        settings = self.settings
+        if manual:
+            self.summary_label.setText(
+                t(self.lang, "update_checking"))
+
+        def job():
+            return update_mod.check_for_update(
+                core.__version__,
+                enabled=bool(getattr(settings, "update_check", True)),
+                last_check_ts=float(getattr(
+                    settings, "last_update_check_ts", 0.0) or 0.0),
+                force=manual)
+
+        def done(result):
+            result = result or {}
+            status = str(result.get("status") or "error")
+            checked_at = result.get("checked_at")
+            if status != "throttled" and checked_at:
+                try:
+                    self.settings = core.update_settings(
+                        self.paths, self.settings,
+                        last_update_check_ts=float(checked_at))
+                    if self.account_manager is not None:
+                        self.account_manager.settings = self.settings
+                except Exception:
+                    log.exception("update check time save failed")
+            if status == "update_available":
+                version = str(result.get("latest_version") or "")
+                self._release_url = str(
+                    result.get("release_url") or "")
+                text = t(self.lang, "update_available",
+                         version=version, current=core.__version__)
+                self.update_label.setText(text)
+                self.update_label.setVisible(True)
+                self.update_btn.setText(
+                    t(self.lang, "update_open_release"))
+                self.update_btn.setVisible(bool(self._release_url))
+                if self._update_notified_version != version:
+                    self._update_notified_version = version
+                    self.notify("ZsSync", text)
+                if manual:
+                    QMessageBox.information(self, "ZsSync", text)
+            elif manual:
+                self._refresh_summary()
+                if status == "up_to_date":
+                    QMessageBox.information(
+                        self, "ZsSync",
+                        t(self.lang, "update_up_to_date",
+                          version=core.__version__))
+                elif status in ("error", "disabled"):
+                    QMessageBox.warning(
+                        self, t(self.lang, "err_title"),
+                        t(self.lang, "update_check_failed"))
+            if manual:
+                self._refresh_summary()
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="update-check")
+
+    # -- pinned auto-refresh (item 51) ------------------------------------
+    def _maybe_refresh_pins(self):
+        """Refresh pinned copies on the existing env rhythm.
+
+        Throttled to the auto-sync interval, battery/network gated
+        like other automatic work; local edits are never overwritten
+        (backend reports conflicts into Activity).
+        """
+        if pinned_refresh_mod is None or self.account_manager is None:
+            return
+        if not getattr(self.settings, "pin_auto_refresh", True):
+            return
+        if self._battery_paused or not network_online():
+            return
+        if "pin-refresh" in self._busy:
+            return
+        interval = int(getattr(
+            self.settings, "auto_sync_interval_minutes", 15)) * 60
+        if time.time() - self._pin_refresh_at < interval:
+            return
+        self._pin_refresh_at = time.time()
+        self._load_accounts()
+        accounts = list(self._accounts)
+        if not accounts:
+            return
+        mgr, settings = self.account_manager, self.settings
+
+        def job():
+            summary = {}
+            for acc in accounts:
+                try:
+                    summary[acc.id] = pinned_refresh_mod.refresh_pinned(
+                        mgr, acc, settings)
+                except Exception:
+                    log.exception("pin refresh failed for %s", acc.id)
+            return summary
+
+        def done(summary):
+            conflicts = []
+            for acc in accounts:
+                result = (summary or {}).get(acc.id) or {}
+                conflicts += list(result.get("conflicts") or [])
+            fresh = [c for c in conflicts
+                     if str(c) not in self._pin_conflicts_notified]
+            self._pin_conflicts_notified = {
+                str(c) for c in conflicts}
+            if fresh:
+                conflicts = fresh
+                self.notify(
+                    t(self.lang, "notify_error_title"),
+                    t(self.lang, "activity_kind_pin_conflict")
+                    + ": " + ", ".join(str(c) for c in conflicts[:5]))
+            self._refresh_activity_list()
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="pin-refresh")
+
+    def notify(self, title: str, body: str):
+        if not getattr(self.settings, "notifications", True):
+            return
+        sent = False
+        if sync_mod is not None and hasattr(sync_mod, "notify"):
+            try:
+                sent = bool(sync_mod.notify(
+                    self.settings, title, body, icon=find_icon()))
+            except Exception:
+                log.exception("notify failed")
+        if not sent and self.tray is not None:
+            self.tray.showMessage(title, body, app_qicon())
+
+    # -- state / refresh -----------------------------------------------------------
+    def _account_state(self, account):
+        """Cached state only; never blocks the UI on a stale mount."""
+        return self._state_cache.get(account.id)
+
+    def _state_text(self, state) -> str:
+        if state is None:
+            return t(self.lang, "state_unknown")
+        return {
+            core.State.NOT_CONNECTED: t(self.lang, "state_not_connected"),
+            core.State.CONNECTED: t(self.lang, "state_connected"),
+            core.State.MOUNTED: t(self.lang, "state_mounted"),
+            core.State.STALE: t(self.lang, "state_stale"),
+        }.get(state, t(self.lang, "state_unknown"))
+
+    def _on_tab_changed(self, index: int):
+        """Refresh only the visible tab; never walk trees on tab switch."""
+        if index == 0:
+            self._load_accounts()
+            self._refresh_accounts_list()
+            self._refresh_summary()
+            self._update_account_buttons()
+            self._refresh_states_async()
+            self._refresh_storage_async()
+        elif index == 1:
+            self._refresh_files_tab()
+        elif index == 2:
+            self._load_folders()
+            self._refresh_sync_list()
+            self._update_sync_buttons()
+        else:
+            self._refresh_activity_list()
+            self._refresh_conflicts_async()
+
+    def refresh(self):
+        self._load_accounts()
+        self._load_folders()
+        self._refresh_accounts_list()
+        self._refresh_sync_list()
+        self._refresh_activity_list()
+        self._render_conflicts_list()
+        self._refresh_summary()
+        self._update_account_buttons()
+        self._update_sync_buttons()
+        self._update_conflict_buttons()
+        self._refresh_states_async()
+        self._refresh_conflicts_async()
+        self._refresh_storage_async()
+        self._refresh_orphans_async()
+
+    def _refresh_states_light(self):
+        self._load_accounts()
+        self._refresh_accounts_list()
+        self._refresh_summary()
+        self._update_account_buttons()
+        self._refresh_states_async()
+
+    def _refresh_states_async(self):
+        """Account states in a worker (stale FUSE stat can hang).
+
+        Single-flight: if a check is still running after the timeout
+        we keep the last known state and do not pile up workers.
+        """
+        if getattr(self, "_sleeping", False):
+            return  # never stat a mount while preparing for sleep
+        if self.account_manager is None or self._state_worker_running:
+            return
+        mgr, accounts = self.account_manager, list(self._accounts)
+        if not accounts:
+            return
+        self._state_worker_running = True
+        started = time.monotonic()
+
+        def job():
+            states, errors = {}, {}
+            for acc in accounts:
+                try:
+                    states[acc.id] = mgr.state(acc)
+                except Exception:
+                    log.exception("account state failed")
+                    states[acc.id] = None
+                    errors[acc.id] = t(self.lang, "state_unknown")
+            orphans = []
+            if hasattr(mgr, "orphan_remotes"):
+                try:
+                    orphans = list(mgr.orphan_remotes())
+                except Exception:
+                    orphans = []
+            return states, errors, orphans
+
+        def done(result):
+            self._state_worker_running = False
+            states, errors, orphans = result or ({}, {}, [])
+            self._state_cache.update(states)
+            for acc_id, message in errors.items():
+                self._account_errors[acc_id] = message
+            self._orphan_remotes = orphans
+            self._refresh_accounts_list()
+            self._refresh_summary()
+            self._update_account_buttons()
+            if time.monotonic() - started > 10:
+                log.warning("account state check took long (stale mount?)")
+
+        def failed(_key, _fmt):
+            self._state_worker_running = False
+
+        worker = Worker(job, self)
+        self._workers.append(worker)
+        worker.done.connect(
+            lambda r: (self._workers.remove(worker), done(r)))
+        worker.failed.connect(
+            lambda k, f: (self._workers.remove(worker), failed(k, f)))
+        worker.start()
+
+    def _refresh_orphans_async(self):
+        # Covered by the state worker; kept as a cheap no-op hook.
+        pass
+
+    def _refresh_storage_async(self, force: bool = False):
+        if sync_mod is None or self._storage_worker_running:
+            return
+        if not force and time.monotonic() - self._storage_refreshed_at < 60:
+            return
+        self._storage_refreshed_at = time.monotonic()
+        if not hasattr(sync_mod, "storage_report"):
+            return
+        paths, settings = self.paths, self.settings
+        accounts = list(self._accounts)
+        self._storage_worker_running = True
+
+        def job():
+            try:
+                return sync_mod.storage_report(paths, settings, accounts)
+            except Exception:
+                log.exception("storage report failed")
+                return None
+
+        def done(report):
+            self._storage_worker_running = False
+            self._storage_report = report
+            self._render_storage_label()
+
+        worker = Worker(job, self)
+        self._workers.append(worker)
+        worker.done.connect(
+            lambda r: (self._workers.remove(worker), done(r)))
+        worker.failed.connect(
+            lambda k, f: (self._workers.remove(worker),
+                          setattr(self, "_storage_worker_running", False)))
+        worker.start()
+
+    def _render_storage_label(self):
+        report = self._storage_report
+        if not report:
+            self.storage_label.setText("")
+            self.storage_label.setVisible(False)
+            return
+        text = t(self.lang, "storage_report_label") + " " + t(
+            self.lang, "info_pinned_separate",
+            size=core.human_size(int(report.get("pinned_total_bytes") or 0)),
+            cache=core.human_size(int(report.get("cache_total_bytes") or 0)),
+            limit=core.human_size(int(report.get("cache_limit_bytes") or 0)))
+        self.storage_label.setText(text)
+        self.storage_label.setVisible(True)
+
+    def _refresh_thumbnail_pref_async(self):
+        def job():
+            if self.manager is not None and hasattr(
+                    self.manager, "nemo_thumbnail_pref"):
+                try:
+                    pref = self.manager.nemo_thumbnail_pref()
+                except Exception:
+                    pref = "unknown"
+            else:
+                pref = nemo_thumbnail_pref()
+            if pref in ("always", "local-only") \
+                    and nemo_thumbnail_inherit():
+                return "inherit"
+            return pref
+
+        def done(pref):
+            self._thumbnail_pref = pref or "unknown"
+            self._refresh_summary()
+            self._maybe_offer_thumbnail_fix()
+
+        self._run_worker(job, on_done=done, quiet=True)
+
+    def _maybe_offer_thumbnail_fix(self):
+        """Item 34: one clear, one-click offer to stop thumbnail
+        downloads. Shown once per run, only when Nemo thumbnails
+        can actually download whole cloud files."""
+        if getattr(self, "_thumb_offer_shown", False):
+            return
+        if self._thumbnail_pref not in ("always", "local-only"):
+            return
+        if not self._accounts or not self.isVisible():
+            return
+        self._thumb_offer_shown = True
+        box = QMessageBox(QMessageBox.Icon.Warning,
+                          t(self.lang, "thumb_fix_title"),
+                          t(self.lang, "thumb_fix_text"),
+                          QMessageBox.StandardButton.NoButton, self)
+        yes = box.addButton(t(self.lang, "thumb_fix_yes"),
+                            QMessageBox.ButtonRole.YesRole)
+        box.addButton(t(self.lang, "thumb_fix_no"),
+                      QMessageBox.ButtonRole.NoRole)
+        box.setDefaultButton(yes)
+        box.exec()
+        if box.clickedButton() is not yes:
+            return
+        # Item 41: probe allowed enum values; current Nemo needs
+        # the inherit route instead of the removed per-folder value.
+        ok, mode = core.set_nemo_thumbnails_cloud_safe(logger=log)
+        if ok:
+            self._thumbnail_pref = mode
+            # Re-apply per-folder metadata (correct key now) to
+            # every mounted folder/subfolder via the emblem walk.
+            self._refresh_all_emblems()
+        QMessageBox.information(
+            self, t(self.lang, "set_thumbnail_title"),
+            t(self.lang, "set_thumbnail_done" if ok
+              else "set_thumbnail_failed"))
+        self._refresh_summary()
+
+    def _refresh_all_with_about(self):
+        self.refresh()
+        self._refresh_about_async()
+
+    def _load_accounts(self):
+        if self.account_manager is None:
+            self._accounts = []
+            return
+        try:
+            self._accounts = list(self.account_manager.accounts())
+        except Exception:
+            log.exception("listing accounts failed")
+            self._accounts = []
+
+    def _load_folders(self):
+        if self.sync_store is None:
+            self._folders = []
+            return
+        try:
+            self._folders = list(self.sync_store.list())
+        except Exception:
+            log.exception("listing sync folders failed")
+            self._folders = []
+
+    def _refresh_summary(self):
+        mounted = sum(1 for acc in self._accounts
+                      if self._state_cache.get(acc.id) == core.State.MOUNTED)
+        summary = t(self.lang, "state_summary",
+                    mounted=mounted, total=len(self._accounts))
+        self.summary_label.setText(f"{t(self.lang, 'status_label')} {summary}")
+        if self.tray is not None:
+            self.tray.setToolTip(f"ZsSync – {summary}")
+            self.tray.setIcon(state_qicon(
+                "error" if self._account_errors else "ok"))
+        warnings = []
+        if self._thumbnail_pref in ("always", "local-only"):
+            warnings.append(t(self.lang, "warn_thumbnails"))
+        elif self._thumbnail_pref == "unknown" and self._accounts:
+            warnings.append(t(self.lang, "warn_thumbnails_unknown"))
+        if self._emblem_failed:
+            warnings.append(t(self.lang, "emblem_unavailable"))
+        if self._battery_paused:
+            warnings.append(t(self.lang, "warn_battery_low",
+                              percent=self._battery.get("percent") or "?"))
+        self.warn_label.setText("\n".join(warnings))
+        self.warn_label.setVisible(bool(warnings))
+        self._render_storage_label()
+
+    def _refresh_accounts_list(self):
+        selected = self._selected_account_id()
+        self.accounts_list.clear()
+        if not self._accounts:
+            item = QListWidgetItem(t(self.lang, "accounts_empty"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.accounts_list.addItem(item)
+            return
+        for acc in self._accounts:
+            lines = [f"{acc.label} – {provider_label(self.lang, acc.provider)}",
+                     f"{self._state_text(self._account_state(acc))} • "
+                     f"{t(self.lang, 'mount_point_label')} "
+                     f"{account_mount_path(acc)}"]
+            if getattr(acc, "drive_email", ""):
+                lines.append(t(self.lang, "onedrive_drive_info",
+                               name=getattr(acc, "drive_name", "") or "?",
+                               email=acc.drive_email))
+            about_text = format_about(self.lang, self._about_cache.get(acc.id))
+            if about_text:
+                lines.append(f"{t(self.lang, 'storage_label')} {about_text}"
+                             if not about_text.startswith(
+                                 t(self.lang, "storage_label"))
+                             else about_text)
+            elif acc.id in self._about_cache:
+                lines.append(t(self.lang, "storage_unknown"))
+            error = self._account_errors.get(acc.id)
+            if error:
+                lines.append(t(self.lang, "state_error", detail=error))
+            item = QListWidgetItem("\n".join(lines))
+            item.setData(Qt.ItemDataRole.UserRole, acc.id)
+            self.accounts_list.addItem(item)
+            if acc.id == selected:
+                self.accounts_list.setCurrentItem(item)
+        if self.accounts_list.currentItem() is None and self.accounts_list.count():
+            self.accounts_list.setCurrentRow(0)
+
+    def _refresh_about_async(self):
+        if self.account_manager is None or not self._accounts:
+            return
+        mgr, accounts = self.account_manager, list(self._accounts)
+
+        def job():
+            result = {}
+            for acc in accounts:
+                try:
+                    result[acc.id] = mgr.about(acc)
+                except Exception:
+                    result[acc.id] = None
+            return result
+
+        def done(result):
+            self._about_cache.update(result or {})
+            self._refresh_accounts_list()
+
+        self._run_worker(job, on_done=done, quiet=True)
+
+    def _account_by_id(self, account_id):
+        for acc in self._accounts:
+            if acc.id == account_id:
+                return acc
+        return None
+
+    def _selected_account_id(self):
+        item = self.accounts_list.currentItem() if hasattr(self, "accounts_list") else None
+        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def _selected_account(self):
+        account_id = self._selected_account_id()
+        return self._account_by_id(account_id) if account_id else None
+
+    def _update_account_buttons(self):
+        acc = self._selected_account()
+        state = self._account_state(acc) if acc is not None else None
+        has = acc is not None
+        busy = has and f"account-{acc.id}" in self._busy
+        self.mount_btn.setEnabled(
+            has and not busy and state in (core.State.CONNECTED, None))
+        self.unmount_btn.setEnabled(
+            has and not busy
+            and state in (core.State.MOUNTED, core.State.STALE))
+        self.open_btn.setEnabled(has and state == core.State.MOUNTED)
+        self.share_btn.setEnabled(has and not busy)
+        self.unshare_btn.setEnabled(has and not busy)
+        self.trash_btn.setEnabled(has and not busy)
+        self.remove_account_btn.setEnabled(has and not busy)
+        self.orphan_btn.setEnabled(bool(self._orphan_remotes))
+        self.add_crypt_btn.setEnabled(any(
+            getattr(a, "provider", "") != "crypt" for a in self._accounts))
+
+    def _refresh_sync_list(self):
+        selected = self._selected_folder_id()
+        self.sync_list.clear()
+        if not self._folders:
+            item = QListWidgetItem(t(self.lang, "sync_folders_empty"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.sync_list.addItem(item)
+            return
+        for folder in self._folders:
+            acc = self._account_by_id(folder.account_id)
+            acc_label = acc.label if acc is not None else folder.account_id
+            last = (format_ts(folder.last_sync)
+                    if getattr(folder, "last_sync", None)
+                    else t(self.lang, "sync_folder_never"))
+            lines = [f"{t(self.lang, 'sync_folder_local')} {folder.local_path}",
+                     f"{acc_label} • {t(self.lang, 'sync_folder_remote')} "
+                     f"{folder.remote_path}",
+                     t(self.lang, "sync_folder_last", when=last)]
+            result = getattr(folder, "last_result", "") or ""
+            if result == "error":
+                lines.append(t(self.lang, "sync_state_error"))
+            elif result == "conflict":
+                lines.append(t(self.lang, "sync_state_conflict"))
+            elif result == "ok":
+                lines.append(t(self.lang, "sync_state_ok"))
+            if not getattr(folder, "first_sync_done", False) or \
+                    getattr(folder, "needs_resync", False):
+                lines.append(t(self.lang, "sync_needs_preview"))
+            if sync_mod is not None and hasattr(
+                    sync_mod, "detect_interrupted_sync"):
+                try:
+                    if sync_mod.detect_interrupted_sync(self.paths, folder):
+                        lines.append(t(self.lang, "warn_interrupted_sync"))
+                except Exception:
+                    pass
+            error = self._folder_errors.get(folder.id)
+            if error:
+                lines.append(t(self.lang, "state_error", detail=error))
+            item = QListWidgetItem("\n".join(lines))
+            item.setData(Qt.ItemDataRole.UserRole, folder.id)
+            self.sync_list.addItem(item)
+            if folder.id == selected:
+                self.sync_list.setCurrentItem(item)
+        if self.sync_list.currentItem() is None and self.sync_list.count():
+            self.sync_list.setCurrentRow(0)
+
+    def _selected_folder_id(self):
+        item = self.sync_list.currentItem() if hasattr(self, "sync_list") else None
+        return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def _selected_folder(self):
+        folder_id = self._selected_folder_id()
+        for folder in self._folders:
+            if folder.id == folder_id:
+                return folder
+        return None
+
+    def _update_sync_buttons(self):
+        folder = self._selected_folder()
+        has = folder is not None
+        busy = has and f"sync-{folder.id}" in self._busy
+        for btn in (self.preview_btn, self.sync_now_btn, self.backups_btn,
+                    self.remove_sync_btn):
+            btn.setEnabled(has and not busy)
+        self.add_sync_btn.setEnabled(bool(self._accounts))
+
+    def _lock_cleanup(self):
+        """Find cloud lock files, confirm, delete only those (32)."""
+        if self.account_manager is None or not self._accounts:
+            return
+        mgr, accounts = self.account_manager, list(self._accounts)
+
+        def job():
+            found = []
+            for acc in accounts:
+                if acc.provider == "crypt":
+                    continue
+                for rel in mgr.find_temp_lock_files(acc):
+                    found.append((acc, rel))
+            return found
+
+        def done(found):
+            if not found:
+                QMessageBox.information(
+                    self, "ZsSync", t(self.lang, "lock_cleanup_none"))
+                return
+            listing = "\n".join(
+                f"{acc.label}: {rel}" for acc, rel in found[:20])
+            if len(found) > 20:
+                listing += f"\n… +{len(found) - 20}"
+            answer = ask_yes_no(
+                self, "ZsSync",
+                t(self.lang, "lock_cleanup_confirm",
+                  count=len(found), listing=listing))
+            if not answer:
+                return
+
+            def delete_job():
+                total = 0
+                by_account = {}
+                for acc, rel in found:
+                    by_account.setdefault(acc.id, (acc, []))[1].append(rel)
+                for acc, rels in by_account.values():
+                    total += mgr.delete_temp_lock_files(acc, rels)
+                return total
+
+            self._run_worker(
+                delete_job, busy_key="lock-cleanup",
+                on_done=lambda n: (self.notify(
+                    "ZsSync", t(self.lang, "lock_cleanup_done", count=n)),
+                    self.refresh()))
+
+        self._run_worker(job, busy_key="lock-cleanup", on_done=done)
+
+    def _cache_details(self):
+        """Transparent cache breakdown, local metadata only (33)."""
+        ids = [a.id for a in self._accounts]
+        paths, settings = self.paths, self.settings
+
+        def job():
+            return core.cache_breakdown(paths, ids)
+
+        def done(info):
+            if not info["total"]:
+                body = t(self.lang, "cache_details_empty")
+            else:
+                listing = "\n".join(
+                    f"{core.human_size(size)}  {name}"
+                    for size, name in info["largest"]) or "-"
+                body = t(self.lang, "cache_details_body",
+                         total=core.human_size(info["total"]),
+                         limit=core.human_size(
+                             int(settings.cache_max_gb * 1_000_000_000)),
+                         pinned=core.human_size(info["pinned"]),
+                         listing=listing)
+            QMessageBox.information(
+                self, t(self.lang, "cache_details_title"), body)
+
+        self._run_worker(job, busy_key="cache-details", on_done=done)
+
+    def _cache_clear(self):
+        """Safe cache clear: unmounted accounts only (33)."""
+        if self.account_manager is None or not self._accounts:
+            return
+        answer = ask_yes_no(
+            self, "ZsSync", t(self.lang, "cache_clear_confirm"))
+        if not answer:
+            return
+        mgr, accounts = self.account_manager, list(self._accounts)
+
+        def job():
+            freed, mounted = 0, 0
+            for acc in accounts:
+                try:
+                    freed += mgr.clear_cache(acc)
+                except core.ZsSyncError as exc:
+                    if exc.key == "err_cache_mounted":
+                        mounted += 1
+                    else:
+                        raise
+            return freed, mounted
+
+        def done(result):
+            freed, mounted = result
+            msg = t(self.lang, "cache_clear_done",
+                    size=core.human_size(freed))
+            if mounted:
+                msg += "\n" + t(self.lang, "cache_clear_mounted")
+            QMessageBox.information(self, "ZsSync", msg)
+            self.refresh()
+
+        self._run_worker(job, busy_key="cache-clear", on_done=done)
+
+    def _refresh_activity_list(self):
+        self.activity_list.clear()
+        entries = read_activity_entries(self.paths)
+        # Mount transfers (download/upload inside the cloud folder)
+        # from the rclone mount logs, merged by time (item 13).
+        try:
+            mount_events = core.read_mount_activity(
+                self.paths, [a.id for a in self._accounts])
+        except Exception:
+            log.exception("mount activity read failed")
+            mount_events = []
+        labels = {a.id: a.label for a in self._accounts}
+        for event in mount_events:
+            kind = event.get("kind", "")
+            key = {"download": "activity_download",
+                   "upload": "activity_upload",
+                   "deleted": "activity_deleted",
+                   "copied": "activity_copied"}.get(kind)
+            if key:
+                detail = t(self.lang, key, path=event.get("detail", ""))
+                label = labels.get(event.get("account_id"))
+                if label:
+                    detail = f"{label}: {detail}"
+                entries.append({"ts": event.get("ts"), "kind": "",
+                                "detail": detail})
+        entries.sort(key=lambda e: float(e.get("ts") or 0), reverse=True)
+        entries = entries[:200]
+        if not entries:
+            item = QListWidgetItem(t(self.lang, "activity_empty"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.activity_list.addItem(item)
+            return
+        for entry in entries:
+            text = (f"{format_ts(entry.get('ts'))}  "
+                    f"{core.activity_label(self.lang, entry)}").strip()
+            self.activity_list.addItem(QListWidgetItem(text))
+
+    def _refresh_conflicts_async(self):
+        """Conflict scan walks local trees: worker, single-flight."""
+        if sync_mod is None or self._conflicts_worker_running:
+            return
+        folders = list(self._folders)
+        paths = self.paths
+        self._conflicts_worker_running = True
+
+        def job():
+            try:
+                return list(sync_mod.find_conflicts(folders, paths=paths))
+            except TypeError:
+                return list(sync_mod.find_conflicts(folders))
+            except Exception:
+                log.exception("finding conflicts failed")
+                return []
+
+        def done(conflicts):
+            self._conflicts_worker_running = False
+            self._conflicts = conflicts or []
+            self._render_conflicts_list()
+            self._update_conflict_buttons()
+
+        worker = Worker(job, self)
+        self._workers.append(worker)
+        worker.done.connect(
+            lambda r: (self._workers.remove(worker), done(r)))
+        worker.failed.connect(
+            lambda k, f: (self._workers.remove(worker),
+                          setattr(self, "_conflicts_worker_running", False)))
+        worker.start()
+
+    def _refresh_conflicts_list(self):
+        self._refresh_conflicts_async()
+
+    def _render_conflicts_list(self):
+        self.conflicts_list.clear()
+        if not self._conflicts:
+            item = QListWidgetItem(t(self.lang, "conflicts_empty"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.conflicts_list.addItem(item)
+            return
+        for index, conflict in enumerate(self._conflicts):
+            text = t(self.lang, "conflict_item",
+                     original=conflict.get("original", ""),
+                     conflict=conflict.get("conflict_copy", ""))
+            if conflict.get("relpath"):
+                text += f"\n{conflict['relpath']}"
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            self.conflicts_list.addItem(item)
+        self.conflicts_list.setCurrentRow(0)
+
+    def _selected_conflict(self):
+        item = self.conflicts_list.currentItem()
+        if item is None:
+            return None
+        index = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(index, int) and 0 <= index < len(self._conflicts):
+            return self._conflicts[index]
+        return None
+
+    def _update_conflict_buttons(self):
+        has = self._selected_conflict() is not None
+        self.keep_original_btn.setEnabled(has)
+        self.keep_conflict_btn.setEnabled(has)
+
+
+    # -- workers / errors ---------------------------------------------------------
+    def _run_worker(self, fn, on_done=None, quiet: bool = False,
+                    busy_key: str | None = None, on_failed=None):
+        """Run fn in a worker; busy_key disables double-click repeats.
+
+        The matching core file lock (GUI vs CLI) is the second line of
+        defence; busy_key is the immediate UI guard.
+        """
+        if busy_key is not None:
+            if busy_key in self._busy:
+                if not quiet:
+                    self.show_error("err_operation_busy", {})
+                return None
+            self._busy.add(busy_key)
+            self._update_account_buttons()
+            self._update_sync_buttons()
+        worker = Worker(fn, self)
+        self._workers.append(worker)
+
+        def cleanup():
+            if worker in self._workers:
+                self._workers.remove(worker)
+            if busy_key is not None:
+                self._busy.discard(busy_key)
+                self._update_account_buttons()
+                self._update_sync_buttons()
+
+        def done(result):
+            cleanup()
+            try:
+                if on_done is not None:
+                    on_done(result)
+                else:
+                    self.refresh()
+            except Exception:
+                log.exception("worker completion handler failed")
+                self.refresh()
+
+        def failed(key, fmt):
+            cleanup()
+            try:
+                if on_failed is not None:
+                    on_failed(key, fmt)
+                    return
+                if quiet:
+                    log.warning("background worker failed: %s", key)
+                    return
+                self.show_error(key, fmt)
+            except Exception:
+                log.exception("worker failure handler failed")
+                self.refresh()
+
+        worker.done.connect(done)
+        worker.failed.connect(failed)
+        worker.start()
+        return worker
+
+    def show_error(self, key, fmt):
+        fmt = dict(fmt or {})
+        fmt.pop("log", None)  # never name a log file (item 23)
+        fmt.setdefault("detail", "")
+        log.error("error shown: %s", key)
+        message = t(self.lang, key, **fmt)
+        if self.isVisible():
+            box = QMessageBox(QMessageBox.Icon.Warning,
+                              t(self.lang, "err_title"), message,
+                              QMessageBox.StandardButton.Ok, self)
+            detail = str(fmt.get("detail") or "").strip()
+            if detail:
+                box.setDetailedText(detail)
+            box.exec()
+        self.notify(t(self.lang, "notify_error_title"), message)
+        self.refresh()
+
+    def _on_settings_saved(self):
+        self._battery_paused = False
+        self._battery: dict = {}
+        self._refresh_storage_async(force=True)
+        self._env_tick()
+
+    # -- emblems ------------------------------------------------------------------
+    def _refresh_emblems_async(self, account, *, syncing=frozenset(),
+                               errors=frozenset(), max_entries: int = 1000):
+        """Place/refresh Nemo emblems for a mounted account (worker).
+
+        Metadata only (apply_emblems never reads file contents), so
+        this cannot trigger a download. Failure is reported honestly
+        in the warning area, never a crash.
+        """
+        if sync_mod is None or account is None:
+            return
+        if self._state_cache.get(account.id) != core.State.MOUNTED:
+            return
+        if account.id in self._emblem_busy:
+            return
+        if not shutil.which("gio"):
+            self._emblem_failed = True
+            self._refresh_summary()
+            return
+        self._emblem_busy.add(account.id)
+        paths = self.paths
+
+        def job():
+            return sync_mod.apply_emblems(
+                paths, account, syncing=syncing, errors=errors,
+                max_entries=max_entries)
+
+        def done(_count):
+            self._emblem_busy.discard(account.id)
+            if self._emblem_failed:
+                self._emblem_failed = False
+                self._refresh_summary()
+
+        def failed(key, _fmt):
+            self._emblem_busy.discard(account.id)
+            log.warning("emblem refresh failed: %s", key)
+            self._emblem_failed = True
+            self._refresh_summary()
+
+        self._run_worker(job, on_done=done, quiet=True, on_failed=failed)
+
+    def _refresh_all_emblems(self):
+        if self._battery_paused or getattr(self, "_sleeping", False):
+            return
+        for acc in list(self._accounts):
+            self._refresh_emblems_async(acc, max_entries=1000)
+
+    # -- account actions ---------------------------------------------------------
+    def _open_wizard(self):
+        # Item 36: the wizard used to sit on top of the main window
+        # with the clipped main window visible behind it. Hide the
+        # main window while the wizard runs, restore it after.
+        wizard = ConnectWizard(self)
+        was_visible = self.isVisible()
+        if was_visible:
+            self.hide()
+        try:
+            wizard.exec()
+        finally:
+            if was_visible:
+                self.show()
+                self.raise_()
+                self.activateWindow()
+        self.refresh()
+        self._refresh_about_async()
+
+    def _open_settings(self):
+        SettingsDialog(self).exec()
+        self.refresh()
+
+    def _add_crypt(self):
+        if self.account_manager is None:
+            self.show_error("err_generic", {})
+            return
+        CryptDialog(self, self._accounts).exec()
+        self.refresh()
+
+    def _mount_selected(self):
+        acc = self._selected_account()
+        if acc is None or self.account_manager is None:
+            return
+        mgr, icon = self.account_manager, find_icon()
+        self._account_errors.pop(acc.id, None)
+
+        def done(_result):
+            self._state_cache[acc.id] = core.State.MOUNTED
+            self.refresh()
+            self._refresh_emblems_async(acc)
+
+        def failed(key, fmt):
+            self._account_errors[acc.id] = t(self.lang, key, **(fmt or {}))
+            self.show_error(key, fmt)
+
+        self._run_worker(
+            lambda: mgr.mount_account(acc.id, icon_file=icon),
+            on_done=done, busy_key=f"account-{acc.id}", on_failed=failed)
+
+    def _unmount_selected(self):
+        acc = self._selected_account()
+        if acc is None or self.account_manager is None:
+            return
+        mgr = self.account_manager
+
+        def done(_result):
+            self._state_cache[acc.id] = core.State.CONNECTED
+            self.refresh()
+
+        self._run_worker(lambda: mgr.unmount_account(acc.id),
+                         on_done=done, busy_key=f"account-{acc.id}")
+
+    def _open_selected_folder(self):
+        acc = self._selected_account()
+        if acc is not None:
+            QDesktopServices.openUrl(
+                QUrl.fromLocalFile(str(account_mount_path(acc))))
+
+    def _confirm_share(self, relpath: str) -> bool:
+        """Public-link confirmation; root needs a second, strong one."""
+        shown = relpath or t(self.lang, "share_root_label")
+        answer = ask_yes_no(
+            self, t(self.lang, "btn_share_link"),
+            t(self.lang, "share_public_confirm", path=shown),
+            default_no=True)
+        if not answer:
+            return False
+        if share_confirmation_level(relpath) == "root":
+            return ask_yes_no(
+                self, t(self.lang, "btn_share_link"),
+                t(self.lang, "share_root_confirm"), default_no=True)
+        return True
+
+    def _share_selected(self):
+        acc = self._selected_account()
+        if acc is None or self.account_manager is None:
+            return
+        picker = SharePickerDialog(self, acc, revoke=False)
+        if picker.exec() != QDialog.DialogCode.Accepted \
+                or picker.selected_relpath is None:
+            return
+        relpath = picker.selected_relpath
+        options = ShareOptionsDialog(self, acc, relpath)
+        if options.exec() != QDialog.DialogCode.Accepted:
+            return
+        mgr = self.account_manager
+        shown = relpath or t(self.lang, "share_root_label")
+        if options.mode == "invite":
+            role_text = t(self.lang, "share_invite_role_edit"
+                          if options.role == "edit"
+                          else "share_invite_role_view")
+            answer = ask_yes_no(
+                self, t(self.lang, "share_options_title"),
+                t(self.lang, "share_confirm_invite",
+                  email=options.email, path=shown, role=role_text),
+                default_no=(options.role == "edit"))
+            if not answer:
+                return
+            if share_confirmation_level(relpath) == "root":
+                # Real yes/no second confirmation for the root
+                # (audit 25), defaulting to No.
+                if not ask_yes_no(
+                        self, t(self.lang, "share_options_title"),
+                        t(self.lang, "share_root_confirm"),
+                        default_no=True):
+                    return
+            email, role = options.email, options.role
+
+            def invited(_result):
+                if sync_mod is not None and hasattr(
+                        sync_mod, "mark_shared"):
+                    try:
+                        sync_mod.mark_shared(
+                            self.paths, acc.id, relpath)
+                    except Exception:
+                        log.exception("mark_shared failed")
+                QMessageBox.information(
+                    self, t(self.lang, "share_options_title"),
+                    t(self.lang, "share_invite_done", email=email))
+                self._refresh_emblems_async(acc)
+
+            self.summary_label.setText(t(self.lang, "share_creating"))
+            self._run_worker(
+                lambda: mgr.invite_by_email(acc, relpath, email, role,
+                                            root_confirmed=True),
+                on_done=invited, busy_key=f"account-{acc.id}")
+            return
+        mode = options.mode
+        mode_text = t(self.lang, f"share_mode_{mode}")
+        answer = ask_yes_no(
+            self, t(self.lang, "btn_share_link"),
+            t(self.lang, "share_confirm_link", path=shown,
+              mode=mode_text),
+            default_no=share_confirm_default_no(mode))
+        if not answer:
+            return
+        if share_confirmation_level(relpath) == "root":
+            if not ask_yes_no(
+                    self, t(self.lang, "btn_share_link"),
+                    t(self.lang, "share_root_confirm"),
+                    default_no=True):
+                return
+
+        def done(url):
+            if sync_mod is not None and hasattr(sync_mod, "mark_shared"):
+                try:
+                    sync_mod.mark_shared(self.paths, acc.id, relpath)
+                except Exception:
+                    log.exception("mark_shared failed")
+            QApplication.clipboard().setText(str(url))
+            warning_key = {
+                "public_view": "share_public_warning",
+                "public_edit": "share_edit_warning",
+                "restricted": "share_restricted_warning",
+            }[mode]
+            QMessageBox.information(
+                self, t(self.lang, "btn_share_link"),
+                f"{t(self.lang, 'share_copied')}\n{url}\n\n"
+                f"{t(self.lang, warning_key)}")
+            self._refresh_emblems_async(acc)
+
+        self.summary_label.setText(t(self.lang, "share_creating"))
+        self._run_worker(lambda: mgr.share_link(acc, relpath, mode,
+                                                root_confirmed=True),
+                         on_done=done, busy_key=f"account-{acc.id}")
+
+    def _unshare_selected(self):
+        acc = self._selected_account()
+        if acc is None or self.account_manager is None:
+            return
+        picker = SharePickerDialog(self, acc, revoke=True)
+        if picker.exec() != QDialog.DialogCode.Accepted \
+                or picker.selected_relpath is None:
+            return
+        relpath = picker.selected_relpath
+        shown = relpath or t(self.lang, "share_root_label")
+        answer = ask_yes_no(
+            self, t(self.lang, "btn_unshare"),
+            t(self.lang, "unshare_confirm", path=shown),
+            default_no=True)
+        if not answer:
+            return
+        mgr = self.account_manager
+
+        def done(_result):
+            if sync_mod is not None and hasattr(sync_mod, "unmark_shared"):
+                try:
+                    sync_mod.unmark_shared(self.paths, acc.id, relpath)
+                except Exception:
+                    log.exception("unmark_shared failed")
+            extra = ""
+            if isinstance(_result, dict):
+                msg = (_result.get("message") or {}).get(self.lang)
+                if msg:
+                    extra = "\n\n" + str(msg)
+            QMessageBox.information(
+                self, t(self.lang, "btn_unshare"),
+                t(self.lang, "unshare_done", path=shown) + extra)
+            self._refresh_emblems_async(acc)
+
+        self._run_worker(lambda: mgr.revoke_share_link(acc, relpath),
+                         on_done=done, busy_key=f"account-{acc.id}")
+
+    def _orphans_dialog(self):
+        mgr = self.account_manager
+        if mgr is None or not hasattr(mgr, "orphan_remotes"):
+            return
+        try:
+            orphans = list(mgr.orphan_remotes())
+        except Exception:
+            orphans = list(self._orphan_remotes)
+        self._orphan_remotes = orphans
+        dialog = _ListDialog(self, t(self.lang, "orphan_title"),
+                             t(self.lang, "orphan_intro"))
+        if not orphans:
+            dialog.list_widget.addItem(t(self.lang, "orphan_empty"))
+        for remote in orphans:
+            item = QListWidgetItem(remote)
+            item.setData(Qt.ItemDataRole.UserRole, remote)
+            dialog.list_widget.addItem(item)
+        if orphans:
+            dialog.list_widget.setCurrentRow(0)
+        delete_btn = QPushButton(t(self.lang, "btn_remove_account"))
+        delete_btn.setEnabled(bool(orphans))
+
+        def do_delete():
+            item = dialog.list_widget.currentItem()
+            remote = item.data(Qt.ItemDataRole.UserRole) if item else None
+            if not remote:
+                return
+            answer = ask_yes_no(
+                dialog, t(self.lang, "orphan_title"),
+                t(self.lang, "orphan_delete_confirm", remote=remote))
+            if not answer:
+                return
+            dialog.accept()
+            self._run_worker(
+                lambda: mgr.remove_orphan_remote(remote, confirmed=True),
+                on_done=lambda _r: (
+                    self.notify(t(self.lang, "orphan_title"),
+                                t(self.lang, "orphan_deleted",
+                                  remote=remote)),
+                    self.refresh()),
+                busy_key="connect")
+
+        delete_btn.clicked.connect(do_delete)
+        close = QPushButton(t(self.lang, "btn_close"))
+        close.clicked.connect(dialog.accept)
+        dialog.buttons_layout.addWidget(delete_btn)
+        dialog.buttons_layout.addWidget(close)
+        dialog.exec()
+
+    def _trash_selected(self):
+        """Trash + earlier versions dialog (item 50)."""
+        acc = self._selected_account()
+        if acc is None or self.account_manager is None:
+            return
+        if trash_mod is None or not trash_mod.supported(acc.provider):
+            self._show_web_trash(acc)
+            return
+        TrashVersionsDialog(self, acc).exec()
+        self._refresh_activity_list()
+
+    def _show_web_trash(self, acc):
+        info = provider_info(acc.provider)
+        url = info.get("trash_url") or info.get("web_url") or ""
+        dialog = _ListDialog(self, t(self.lang, "trash_title"),
+                             t(self.lang, "info_trash_web") + "\n"
+                             + t(self.lang, "info_versions_web"))
+        dialog.list_widget.setVisible(False)
+        if url:
+            open_btn = QPushButton(t(self.lang, "btn_open_web"))
+            open_btn.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl(url)))
+            dialog.buttons_layout.addWidget(open_btn)
+        close = QPushButton(t(self.lang, "btn_close"))
+        close.clicked.connect(dialog.accept)
+        dialog.buttons_layout.addWidget(close)
+        dialog.exec()
+
+    def _remove_selected_account(self):
+        acc = self._selected_account()
+        if acc is None or self.account_manager is None:
+            return
+        mgr = self.account_manager
+        # Crypt base: honest refusal up front, with the dependent named.
+        if hasattr(mgr, "crypt_dependents"):
+            try:
+                dependents = mgr.crypt_dependents(acc.id)
+            except Exception:
+                dependents = []
+            if dependents:
+                self.show_error("err_crypt_base_in_use",
+                                {"label": dependents[0].label})
+                return
+        answer = ask_yes_no(
+            self, t(self.lang, "btn_remove_account"),
+            t(self.lang, "remove_account_confirm", label=acc.label))
+        if not answer:
+            return
+        self._about_cache.pop(acc.id, None)
+        self._state_cache.pop(acc.id, None)
+        self._run_worker(lambda: mgr.disconnect_account(acc.id),
+                         busy_key=f"account-{acc.id}")
+
+    # -- sync folder actions -------------------------------------------------------
+    def _add_sync_folder(self):
+        if sync_mod is None or self.sync_store is None:
+            self.show_error("err_generic", {})
+            return
+        AddSyncFolderDialog(self, self._accounts).exec()
+        self.refresh()
+
+    def _folder_and_account(self):
+        folder = self._selected_folder()
+        if folder is None:
+            return None, None
+        return folder, self._account_by_id(folder.account_id)
+
+    def _folder_needs_preview(self, folder) -> bool:
+        if not getattr(folder, "first_sync_done", False):
+            return True
+        if getattr(folder, "needs_resync", False):
+            return True
+        if sync_mod is not None and hasattr(
+                sync_mod, "detect_interrupted_sync"):
+            try:
+                return bool(sync_mod.detect_interrupted_sync(
+                    self.paths, folder))
+            except Exception:
+                return False
+        return False
+
+    def _preview_selected(self, approve_flow: bool, folder=None, acc=None):
+        if folder is None:
+            folder, acc = self._folder_and_account()
+        if folder is None or acc is None or sync_mod is None:
+            return
+        mgr = self.account_manager
+
+        def done(preview):
+            self._show_preview_dialog(folder, acc, preview, approve_flow)
+
+        def failed(key, fmt):
+            self._folder_errors[folder.id] = t(
+                self.lang, key, **(fmt or {}))
+            self.show_error(key, fmt)
+
+        self._run_worker(
+            lambda: sync_mod.preview_sync(mgr, folder, acc),
+            on_done=done, busy_key=f"sync-{folder.id}", on_failed=failed)
+
+    def _show_preview_dialog(self, folder, acc, preview, approve_flow):
+        preview = preview or {}
+        first = not getattr(folder, "first_sync_done", False)
+        title = t(self.lang, "first_sync_preview_title" if first
+                  else "preview_title")
+        intro_parts = []
+        if first:
+            intro_parts.append(t(self.lang, "first_sync_preview_intro"))
+        if preview.get("recovery"):
+            intro_parts.append(t(self.lang, "preview_recovery"))
+        if preview.get("interrupted"):
+            intro_parts.append(t(self.lang, "warn_interrupted_sync"))
+        if preview.get("empty_side") == "local":
+            intro_parts.append(t(self.lang, "preview_empty_side_local"))
+        elif preview.get("empty_side") == "remote":
+            intro_parts.append(t(self.lang, "preview_empty_side_remote"))
+        counts = preview.get("counts") or {}
+        intro_parts.append(t(
+            self.lang, "preview_counts",
+            total=counts.get("total", 0), copy=counts.get("copy", 0),
+            update=counts.get("update", 0), delete=counts.get("delete", 0),
+            move=counts.get("move", 0), other=counts.get("other", 0)))
+        if not preview.get("ok"):
+            intro_parts.append(t(self.lang, "preview_failed_no_approve"))
+            if preview.get("error_key"):
+                intro_parts.append(t(
+                    self.lang, preview["error_key"],
+                    detail=str(preview.get("raw_tail") or "")[-300:],
+                    count=counts.get("delete", 0)))
+        dialog = _ListDialog(self, title, "\n".join(intro_parts))
+        fit_window(dialog, 760, 600, self)
+        issues = preview.get("issues") or []
+        if issues:
+            dialog.list_widget.addItem(t(self.lang, "preview_issues"))
+            for issue in issues:
+                if issue.get("kind") == "open-file":
+                    dialog.list_widget.addItem(t(
+                        self.lang, "warn_open_files",
+                        files=issue.get("path", "")))
+                else:
+                    dialog.list_widget.addItem(
+                        f"{issue.get('path', '')} "
+                        f"({issue.get('detail', '')})")
+        changes = preview.get("changes") or []
+        if changes:
+            for change in changes:
+                key = f"change_{change.get('action', 'other')}"
+                dialog.list_widget.addItem(
+                    t(self.lang, key, path=change.get("path", "")))
+        else:
+            lines = [str(ln) for ln in (preview.get("lines") or [])]
+            if lines:
+                for line in lines:
+                    dialog.list_widget.addItem(line)
+            elif not issues:
+                dialog.list_widget.addItem(t(self.lang, "preview_empty"))
+        raw_tail = preview.get("raw_tail") or ""
+        if raw_tail and not preview.get("ok"):
+            tail = QPlainTextEdit(str(raw_tail))
+            tail.setReadOnly(True)
+            tail.setMaximumHeight(120)
+            dialog.extra_layout.addWidget(tail)
+        # Approve only a successful preview, bound to its token.
+        # A failed preview has no approve button at all.
+        if (first or approve_flow or preview.get("recovery")) \
+                and preview.get("ok") and preview.get("preview_token"):
+            approve = QPushButton(t(self.lang, "btn_approve_sync"))
+            token = preview.get("preview_token")
+            approve.clicked.connect(
+                lambda: (dialog.accept(), self._run_sync(
+                    folder, acc, approved=True, preview_token=token)))
+            dialog.buttons_layout.addWidget(approve)
+        close = QPushButton(t(self.lang, "btn_close"))
+        close.clicked.connect(dialog.accept)
+        dialog.buttons_layout.addWidget(close)
+        dialog.exec()
+
+    def _sync_selected(self):
+        folder, acc = self._folder_and_account()
+        if folder is None or acc is None:
+            return
+        if self._folder_needs_preview(folder):
+            self._preview_selected(approve_flow=True)
+            return
+        self._run_sync(folder, acc, approved=False)
+
+    def _run_sync(self, folder, acc, approved: bool, preview_token=None,
+                  automatic: bool = False):
+        if sync_mod is None:
+            return
+        mgr = self.account_manager
+        self.summary_label.setText(t(self.lang, "state_syncing"))
+        self._refresh_emblems_async(
+            acc, syncing=frozenset({folder.remote_path}))
+        cancel_event = threading.Event()
+        sync_info = {"automatic": automatic,
+                     "cancel_event": cancel_event,
+                     "folder": folder, "account": acc,
+                     "stopped_reason": None}
+        self._running_syncs[folder.id] = sync_info
+
+        def done(result):
+            self._running_syncs.pop(folder.id, None)
+            result = result or {}
+            if sync_info.get("stopped_reason") and not result.get("ok"):
+                # Stopped for battery/sleep: no retry storm, no
+                # scary error; recovery preview gates the next run.
+                self._load_folders()
+                self.refresh()
+                return
+            self._load_folders()
+            self.refresh()
+            conflicts = list(result.get("conflicts") or [])
+            open_files = list(result.get("open_files") or [])
+            if result.get("ok"):
+                self._folder_errors.pop(folder.id, None)
+                self._auto_failures.pop(folder.id, None)
+                self._auto_next_retry.pop(folder.id, None)
+                self._auto_notified.discard(folder.id)
+                self._refresh_emblems_async(acc)
+            else:
+                error_key = result.get("error_key") or "err_sync_failed"
+                message = t(self.lang, error_key,
+                            detail=str(result.get("detail") or "")[-300:],
+                            count=(result.get("counts") or {}).get(
+                                "delete", 0))
+                self._folder_errors[folder.id] = message
+                self._refresh_emblems_async(
+                    acc, errors=frozenset({folder.remote_path}))
+                if automatic:
+                    self._schedule_auto_retry(folder, error_key, message)
+                elif result.get("requires_preview"):
+                    # Mass delete / resync / empty side: straight to
+                    # the preview, approval only there.
+                    QMessageBox.warning(self, t(self.lang, "err_title"),
+                                        message)
+                    self._preview_selected(approve_flow=True,
+                                           folder=folder, acc=acc)
+                    return
+                else:
+                    QMessageBox.warning(self, t(self.lang, "err_title"),
+                                        message)
+                    return
+            if open_files and not automatic:
+                QMessageBox.warning(
+                    self, t(self.lang, "err_title"),
+                    t(self.lang, "warn_open_files",
+                      files=", ".join(open_files[:10])))
+            if conflicts:
+                self.notify(t(self.lang, "notify_conflict_title"),
+                            t(self.lang, "notify_conflict_body",
+                              count=len(conflicts)))
+                if not automatic:
+                    self.tabs.setCurrentIndex(3)
+                    self.activity_tabs.setCurrentIndex(1)
+            elif not automatic:
+                QMessageBox.information(self, t(self.lang, "btn_sync_now"),
+                                        t(self.lang, "sync_done"))
+
+        def failed(key, fmt):
+            self._running_syncs.pop(folder.id, None)
+            if sync_info.get("stopped_reason"):
+                self.refresh()
+                return
+            message = t(self.lang, key, **(fmt or {}))
+            self._folder_errors[folder.id] = message
+            self._refresh_emblems_async(
+                acc, errors=frozenset({folder.remote_path}))
+            if automatic:
+                self._schedule_auto_retry(folder, key, message)
+                self.refresh()
+            elif key in ("err_preview_required", "err_first_sync_approval",
+                         "err_resync_needed", "err_local_empty",
+                         "err_remote_empty", "err_preview_stale"):
+                QMessageBox.warning(self, t(self.lang, "err_title"),
+                                    message)
+                self._preview_selected(approve_flow=True,
+                                       folder=folder, acc=acc)
+            else:
+                self.show_error(key, fmt)
+
+        def job():
+            kwargs = {"approved": approved,
+                      "preview_token": preview_token}
+            target = getattr(sync_mod, "_run_sync_locked", None) \
+                or sync_mod.run_sync
+            try:
+                params = inspect.signature(target).parameters
+            except (TypeError, ValueError):
+                params = {}
+            if "cancel_event" in params:
+                kwargs["cancel_event"] = cancel_event
+            return sync_mod.run_sync(mgr, folder, acc, **kwargs)
+
+        worker = self._run_worker(
+            job, on_done=done, busy_key=f"sync-{folder.id}",
+            on_failed=failed)
+        if worker is None:
+            self._running_syncs.pop(folder.id, None)
+
+    def _schedule_auto_retry(self, folder, error_key: str, message: str):
+        """Exponential backoff; auth/quota stop auto until manual fix."""
+        failures = self._auto_failures.get(folder.id, 0) + 1
+        self._auto_failures[folder.id] = failures
+        if error_key in ("err_auth_expired", "err_cloud_full",
+                         "err_disk_full"):
+            # Retrying cannot help; wait for the user, notify once.
+            self._auto_next_retry[folder.id] = time.time() + 24 * 3600
+        else:
+            self._auto_next_retry[folder.id] = \
+                time.time() + backoff_delay(failures)
+        if folder.id not in self._auto_notified:
+            self._auto_notified.add(folder.id)
+            self.notify(
+                t(self.lang, "notify_error_title"),
+                t(self.lang, "auto_sync_failed",
+                  folder=folder.local_path, detail=message))
+
+    def _backups_selected(self):
+        folder, _acc = self._folder_and_account()
+        if folder is None or sync_mod is None:
+            return
+        try:
+            backups = list(sync_mod.list_backups(self.paths, folder))
+        except Exception:
+            log.exception("listing backups failed")
+            backups = []
+        dialog = _ListDialog(self, t(self.lang, "backups_title"),
+                             t(self.lang, "info_versions_web"))
+        if not backups:
+            dialog.list_widget.addItem(t(self.lang, "backups_empty"))
+        for entry in backups:
+            relpath = entry.get("relpath", "")
+            version = entry.get("version", "")
+            size = entry.get("size")
+            text = relpath
+            if version:
+                text += "  " + t(self.lang, "backup_version_label",
+                                 version=version)
+            if isinstance(size, (int, float)):
+                text += f"  ({core.human_size(int(size))})"
+            if entry.get("mtime"):
+                text += f"  {format_ts(entry['mtime'])}"
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, (relpath, version))
+            dialog.list_widget.addItem(item)
+        if backups:
+            dialog.list_widget.setCurrentRow(len(backups) - 1)
+        restore = QPushButton(t(self.lang, "btn_restore"))
+        restore.setEnabled(bool(backups))
+
+        def do_restore():
+            item = dialog.list_widget.currentItem()
+            data = item.data(Qt.ItemDataRole.UserRole) if item else None
+            if not data:
+                return
+            relpath, version = data
+            answer = ask_yes_no(
+                dialog, t(self.lang, "backups_title"),
+                t(self.lang, "restore_confirm", path=relpath,
+                  version=version or "?"))
+            if not answer:
+                return
+            dialog.accept()
+            self._run_worker(
+                lambda: sync_mod.restore_backup(
+                    self.paths, folder, relpath, version=version or None),
+                busy_key=f"sync-{folder.id}")
+
+        restore.clicked.connect(do_restore)
+        close = QPushButton(t(self.lang, "btn_close"))
+        close.clicked.connect(dialog.accept)
+        dialog.buttons_layout.addWidget(restore)
+        dialog.buttons_layout.addWidget(close)
+        dialog.exec()
+
+    def _remove_selected_sync_folder(self):
+        folder = self._selected_folder()
+        if folder is None or self.sync_store is None:
+            return
+        if f"sync-{folder.id}" in self._busy:
+            self.show_error("err_operation_busy", {})
+            return
+        answer = ask_yes_no(
+            self, t(self.lang, "btn_remove_sync_folder"),
+            t(self.lang, "remove_sync_folder_confirm"))
+        if not answer:
+            return
+        try:
+            # Store.remove takes the folder operation lock: a sync
+            # running in CLI/another window blocks removal honestly.
+            self.sync_store.remove(folder.id)
+        except core.ZsSyncError as exc:
+            self.show_error(exc.key, exc.fmt)
+            return
+        except Exception:
+            log.exception("removing sync folder failed")
+            self.show_error("err_generic", {})
+            return
+        self.refresh()
+
+    def _resolve_selected(self, keep: str):
+        conflict = self._selected_conflict()
+        if conflict is None or sync_mod is None:
+            return
+        paths = self.paths
+        folders = list(self._folders)
+        busy_key = f"sync-{conflict.get('folder_id')}" \
+            if conflict.get("folder_id") else None
+        self._run_worker(
+            lambda: sync_mod.resolve_conflict(paths, conflict, keep,
+                                              folders=folders),
+            busy_key=busy_key)
+
+    # -- automatic behaviour / environment ------------------------------------------
+    def _check_duplicates(self):
+        """Old instance / duplicate mount recognition (item 45).
+
+        Runs before auto-remount so we never add a third mount.
+        Cleanup is offered, never done silently; a duplicated
+        account is not remounted while the duplication persists.
+        """
+        if self._duplicate_offered:
+            return
+        self._duplicate_offered = True
+        self._load_accounts()
+        try:
+            processes = scan_zssync_processes(
+                config_path=str(self.paths.rclone_config))
+            flagged = find_duplicate_processes(processes,
+                                               self._accounts)
+        except Exception:
+            log.exception("duplicate process scan failed")
+            return
+        if not flagged:
+            return
+        self._duplicate_mounts = {
+            str(f.get("mount_point")) for f in flagged
+            if f.get("mount_point")}
+        lines = []
+        for item in flagged:
+            if item.get("flag") == "old_gui":
+                lines.append("- " + t(self.lang, "duplicate_gui_item",
+                                      pid=item["pid"]))
+            elif item.get("flag") == "orphan_mount":
+                lines.append("- " + t(
+                    self.lang, "orphan_mount_item",
+                    remote=item.get("remote") or "?",
+                    mount=item.get("mount_point") or "?",
+                    pid=item["pid"]))
+            else:
+                lines.append("- " + t(
+                    self.lang, "duplicate_mount_item",
+                    remote=item.get("remote") or "?",
+                    mount=item.get("mount_point") or "?",
+                    pid=item["pid"]))
+        log.warning("duplicate/old processes found: %s",
+                    ", ".join(str(f["pid"]) for f in flagged))
+        if not self.isVisible():
+            self.notify(t(self.lang, "duplicate_title"),
+                        "\n".join(lines))
+            return
+        answer = ask_yes_no(
+            self, t(self.lang, "duplicate_title"),
+            t(self.lang, "duplicate_offer",
+              items="\n".join(lines)), default_no=True)
+        if not answer:
+            self.summary_label.setText(
+                t(self.lang, "duplicate_kept"))
+            return
+        paths = self.paths
+
+        def job():
+            return stop_processes(
+                flagged, config_path=str(paths.rclone_config))
+
+        def done(result):
+            stopped, remaining = result or (0, [])
+            if remaining:
+                self._duplicate_mounts = {
+                    str(f.get("mount_point")) for f in remaining
+                    if f.get("mount_point")}
+                QMessageBox.warning(
+                    self, t(self.lang, "duplicate_title"),
+                    t(self.lang, "duplicate_remaining",
+                      count=len(remaining)))
+            else:
+                self._duplicate_mounts = set()
+                self._auto_mount_done = False
+                QMessageBox.information(
+                    self, t(self.lang, "duplicate_title"),
+                    t(self.lang, "duplicate_cleaned", count=stopped))
+            self.refresh()
+            if getattr(self.settings, "auto_mount", True):
+                self._auto_remount()
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="duplicate-cleanup")
+
+    def _startup_auto(self):
+        self._check_duplicates()
+        # Refresh the thumbnailer helper config if it was opted in.
+        if self._app_prefs.get("nemo_thumbnailer"):
+            self._load_accounts()
+            install_thumbnailer(self.paths, self._accounts)
+        self._env_tick(initial=True)
+        self.check_for_updates(manual=False)
+        self._offer_interrupted_recovery()
+        if getattr(self.settings, "auto_mount", True):
+            self._auto_remount()
+        self._maybe_auto_sync()
+
+    def _auto_remount(self):
+        """Remount only previously mounted accounts, once, no spinning."""
+        if self._auto_mount_done or self.account_manager is None:
+            return
+        if not hasattr(self.account_manager, "mount_account"):
+            return
+        if self._battery_paused or not network_online():
+            return  # env tick retries when conditions improve
+        self._auto_mount_done = True
+        try:
+            wanted = core.load_mounted_accounts(self.paths)
+        except Exception:
+            wanted = []
+        self._load_accounts()
+        targets = [acc for acc in self._accounts if acc.id in wanted
+                   and self._state_cache.get(acc.id) != core.State.MOUNTED
+                   and str(account_mount_path(acc))
+                   not in self._duplicate_mounts]
+        if not targets:
+            return
+        mgr, icon = self.account_manager, find_icon()
+
+        def job():
+            failed = []
+            for acc in targets:
+                try:
+                    if mgr.is_mounted_account(acc):
+                        continue
+                    mgr.mount_account(acc.id, icon_file=icon)
+                except Exception:
+                    log.exception("auto-remount failed for %s", acc.id)
+                    failed.append(acc.label)
+            return failed
+
+        def done(failed):
+            self.refresh()
+            for acc in targets:
+                self._refresh_emblems_async(acc)
+            if failed:
+                message = t(self.lang, "auto_mount_failed",
+                            labels=", ".join(failed))
+                self.notify(t(self.lang, "notify_error_title"), message)
+                if self.isVisible():
+                    QMessageBox.warning(self, t(self.lang, "err_title"),
+                                        message)
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="auto-mount")
+
+    def _offer_interrupted_recovery(self):
+        if self._interrupted_offered or sync_mod is None:
+            return
+        self._load_folders()
+        interrupted = []
+        for folder in self._folders:
+            try:
+                if sync_mod.detect_interrupted_sync(self.paths, folder) \
+                        or getattr(folder, "needs_resync", False):
+                    if getattr(folder, "first_sync_done", False):
+                        interrupted.append(folder)
+            except Exception:
+                continue
+        if not interrupted:
+            return
+        self._interrupted_offered = True
+        folder = interrupted[0]
+        acc = self._account_by_id(folder.account_id)
+        if not self.isVisible() or acc is None:
+            self.notify(t(self.lang, "interrupted_title"),
+                        t(self.lang, "warn_interrupted_sync"))
+            return
+        answer = ask_yes_no(
+            self, t(self.lang, "interrupted_title"),
+            t(self.lang, "interrupted_offer", folder=folder.local_path))
+        if answer:
+            self._preview_selected(approve_flow=True, folder=folder,
+                                   acc=acc)
+
+    def _maybe_auto_sync(self):
+        """Decide in a worker (local scan is metadata-only but can be
+        large), then start at most one automatic sync."""
+        if not getattr(self.settings, "auto_sync", True):
+            return
+        if self._battery_paused or not network_online():
+            return
+        if sync_mod is None or self.account_manager is None:
+            return
+        if "auto-decision" in self._busy:
+            return
+        self._load_folders()
+        self._load_accounts()
+        folders = list(self._folders)
+        accounts = {acc.id: acc for acc in self._accounts}
+        states = dict(self._state_cache)
+        busy = set(self._busy)
+        retry = dict(self._auto_next_retry)
+        interval = int(getattr(
+            self.settings, "auto_sync_interval_minutes", 15))
+        paths = self.paths
+        now = time.time()
+
+        def job():
+            for folder in folders:
+                if f"sync-{folder.id}" in busy:
+                    continue
+                acc = accounts.get(folder.account_id)
+                if acc is None:
+                    continue
+                if states.get(acc.id) == core.State.NOT_CONNECTED:
+                    continue
+                local_changed = None
+                last = getattr(folder, "last_sync", None)
+                # Fingerprint scan only when the interval has not
+                # elapsed yet (change detection); otherwise due anyway.
+                if last is not None and now - last < interval * 60 \
+                        and hasattr(sync_mod, "local_fingerprint"):
+                    try:
+                        last_fp = sync_mod.last_local_fingerprint(
+                            paths, folder)
+                        if last_fp:
+                            local_changed = (
+                                sync_mod.local_fingerprint(folder) != last_fp)
+                    except Exception:
+                        local_changed = None
+                if not auto_sync_due(
+                        folder, now, interval,
+                        local_changed=local_changed,
+                        next_retry=retry.get(folder.id, 0.0)):
+                    continue
+                if hasattr(sync_mod, "find_open_files"):
+                    try:
+                        if sync_mod.find_open_files(folder):
+                            continue
+                    except Exception:
+                        pass
+                return folder, acc
+            return None
+
+        def done(chosen):
+            if chosen is not None:
+                folder, acc = chosen
+                self._run_sync(folder, acc, approved=False, automatic=True)
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="auto-decision")
+
+    def _setup_sleep_watch(self):
+        """PrepareForSleep + delay inhibitor (items 47, 52).
+
+        Item 52 live failure: the QtDBus connect() returned False
+        on Mint, so no watch/inhibitor existed and suspend froze
+        on the mounts. Now a proven gdbus-monitor + systemd-inhibit
+        watcher (zssync_sleep) is used, the reason is logged, and
+        the user sees a warning if protection is not active.
+        """
+        self._sleep_watch_ok = False
+        self._sleep_watcher = None
+        self._sleep_bridge = _SleepBridge(self)
+        self._sleep_bridge.prepare.connect(self._on_prepare_for_sleep)
+        if sleep_mod is None:
+            reason = "zssync_sleep module unavailable"
+            log.warning("sleep: watch unavailable: %s", reason)
+            self._warn_sleep_watch_off(reason)
+            return
+        watcher = sleep_mod.SleepWatcher(
+            lambda sleeping: self._sleep_bridge.prepare.emit(
+                bool(sleeping)))
+        self._sleep_watcher = watcher
+        ok, reason = watcher.start()
+        self._sleep_watch_ok = bool(ok)
+        if not ok:
+            self._warn_sleep_watch_off(reason)
+
+    def _warn_sleep_watch_off(self, reason: str):
+        message = t(self.lang, "warn_sleep_watch_off", reason=reason)
+        self.warn_label.setText(message)
+        self.notify(t(self.lang, "notify_error_title"), message)
+
+    def _acquire_sleep_inhibitor(self) -> bool:
+        watcher = getattr(self, "_sleep_watcher", None)
+        if watcher is None:
+            return False
+        ok, reason = watcher.acquire_inhibitor()
+        if not ok:
+            log.warning("sleep: delay inhibitor unavailable: %s",
+                        reason)
+        return bool(ok)
+
+    def _release_sleep_inhibitor(self, reason: str) -> None:
+        watcher = getattr(self, "_sleep_watcher", None)
+        if watcher is not None:
+            watcher.release_inhibitor(reason)
+
+    def _mounted_ids_for_sleep(self) -> list[str]:
+        ids: list[str] = []
+        self._load_accounts()
+        mgr = self.account_manager
+        for acc in list(self._accounts):
+            try:
+                mounted = (mgr.is_mounted_account(acc)
+                           if mgr is not None else
+                           self._state_cache.get(acc.id)
+                           == core.State.MOUNTED)
+            except Exception:
+                mounted = (self._state_cache.get(acc.id)
+                           == core.State.MOUNTED)
+            if mounted:
+                ids.append(acc.id)
+        return ids
+
+    def _on_prepare_for_sleep(self, sleeping):
+        log.info("sleep: handler entered sleeping=%s", bool(sleeping))
+        if sleeping:
+            if self._sleep_preparing:
+                log.info("sleep: duplicate PrepareForSleep ignored")
+                return
+            self._sleeping = True
+            self._sleep_preparing = True
+            self._sleep_generation += 1
+            generation = self._sleep_generation
+            # Stop syncs and every background FUSE reader first, so
+            # nothing starts a fresh directory listing (item 47).
+            self._stop_running_syncs("sleep")
+            ids = self._mounted_ids_for_sleep()
+            self._sleep_remount_ids.update(ids)
+            self.summary_label.setText(t(self.lang, "sleep_preparing"))
+            log.info("sleep: preparing, %d mount(s) to stop", len(ids))
+            mgr, paths = self.account_manager, self.paths
+
+            def unmount_one(account_id, remaining):
+                if mgr is None or not hasattr(mgr, "unmount_for_sleep"):
+                    raise RuntimeError("unmount_unavailable")
+                mgr.unmount_for_sleep(account_id, remaining)
+
+            def dirty_count(account_id):
+                return len(core.dirty_cache_entries(paths, account_id))
+
+            def job():
+                try:
+                    return core.prepare_mounts_for_sleep(
+                        ids, unmount_one, dirty_count=dirty_count,
+                        timeout=core.SLEEP_UNMOUNT_BUDGET_SECONDS,
+                        logger=log)
+                finally:
+                    # Release in the worker, not the GUI handler:
+                    # suspend must proceed even if the GUI is frozen
+                    # or already suspended when the worker finishes.
+                    self._release_sleep_inhibitor("prepared")
+
+            def done(results):
+                self._sleep_preparing = False
+                results = results or []
+                failed = [r for r in results if not r.ok]
+                dirty = sum(r.dirty_count for r in results)
+                for result in results:
+                    if result.ok:
+                        self._state_cache[result.account_id] = \
+                            core.State.CONNECTED
+                if failed:
+                    message = t(self.lang, "sleep_unmount_failed",
+                                count=len(failed))
+                    self.notify("ZsSync", message)
+                    self.summary_label.setText(message)
+                if dirty:
+                    self.notify("ZsSync", t(
+                        self.lang, "sleep_dirty_pending", count=dirty))
+                self.refresh()
+                if not self._sleeping:
+                    # Sleep was aborted while unmounting: restore now.
+                    log.info("sleep: aborted during preparation; "
+                             "remounting")
+                    self._acquire_sleep_inhibitor()
+                    self._remount_after_sleep()
+                elif generation == self._sleep_generation:
+                    log.info("sleep: preparation finished, "
+                             "failed=%d dirty=%d", len(failed), dirty)
+
+            def failed(key, _fmt):
+                # Coordinator itself failed: still release sleep.
+                self._sleep_preparing = False
+                self._release_sleep_inhibitor("preparation-failed")
+                log.warning("sleep: preparation failed: %s", key)
+                if not self._sleeping:
+                    self._acquire_sleep_inhibitor()
+                    self._remount_after_sleep()
+
+            worker = self._run_worker(
+                job, on_done=done, quiet=True,
+                busy_key="sleep-prepare", on_failed=failed)
+            if worker is None:
+                # Busy-key collision must never hold sleep hostage.
+                self._sleep_preparing = False
+                self._release_sleep_inhibitor("worker-unavailable")
+            return
+        # Wake (or aborted sleep): restore inhibitor + mounts.
+        was_sleeping = self._sleeping
+        self._sleeping = False
+        self._last_wall = 0.0
+        log.info("sleep: wake/abort signal (was_sleeping=%s)",
+                 was_sleeping)
+        if not self._sleep_preparing:
+            self._acquire_sleep_inhibitor()
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._after_wake)
+            timer.start(3000)
+
+    def _after_wake(self):
+        self._remount_after_sleep()
+        self._env_tick(force=True)
+
+    def _remount_after_sleep(self):
+        """Restore exactly the mounts stopped for sleep (item 47)."""
+        if self._sleeping or self._sleep_preparing:
+            return
+        if not self._sleep_remount_ids or self.account_manager is None:
+            return
+        if "sleep-remount" in self._busy:
+            return
+        self._load_accounts()
+        by_id = {acc.id: acc for acc in self._accounts}
+        targets = [by_id[i] for i in sorted(self._sleep_remount_ids)
+                   if i in by_id]
+        # Accounts deleted while asleep need no restore.
+        self._sleep_remount_ids.intersection_update(by_id)
+        if not targets:
+            return
+        mgr, icon = self.account_manager, find_icon()
+
+        def job():
+            restored, failed = [], []
+            for acc in targets:
+                try:
+                    if not mgr.is_mounted_account(acc):
+                        mgr.mount_account(acc.id, icon_file=icon)
+                    restored.append(acc.id)
+                except Exception:
+                    log.exception("sleep: remount failed for %s",
+                                  acc.id)
+                    failed.append(acc.label)
+            return restored, failed
+
+        def done(result):
+            restored, failed = result or ([], [])
+            for account_id in restored:
+                self._sleep_remount_ids.discard(account_id)
+                self._state_cache[account_id] = core.State.MOUNTED
+            self.refresh()
+            for acc in targets:
+                if acc.id in restored:
+                    self._refresh_emblems_async(acc)
+            if failed:
+                self.notify("ZsSync", t(
+                    self.lang, "sleep_remount_failed",
+                    labels=", ".join(failed)))
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="sleep-remount")
+
+    def _stop_running_syncs(self, reason: str,
+                            automatic_only: bool = False) -> int:
+        """Stop syncs already running, not just future ones (19).
+
+        Sets the cancel event when the sync module accepts one and
+        SIGTERMs the folder's bisync rclone either way; the
+        interrupted marker then forces preview/recovery next run.
+        """
+        stopped = 0
+        for folder_id, info in list(self._running_syncs.items()):
+            if automatic_only and not info.get("automatic"):
+                continue
+            if info.get("stopped_reason"):
+                continue
+            info["stopped_reason"] = reason
+            event = info.get("cancel_event")
+            if event is not None:
+                event.set()
+            folder = info.get("folder")
+            acc = info.get("account")
+            remote = getattr(acc, "remote", "") if acc else ""
+            local = getattr(folder, "local_path", "") if folder else ""
+            try:
+                stop_bisync_processes(
+                    str(local), str(remote),
+                    config_path=str(self.paths.rclone_config))
+            except Exception:
+                log.exception("stopping bisync failed")
+            stopped += 1
+        if stopped:
+            key = ("sync_stopped_battery" if reason == "battery"
+                   else "sync_stopped_sleep")
+            self.notify("ZsSync", t(self.lang, key))
+            self.summary_label.setText(t(self.lang, key))
+        return stopped
+
+    def _env_tick(self, initial: bool = False, force: bool = False):
+        """60s environment check: battery, network, wake, auto work."""
+        if getattr(self, "_sleeping", False):
+            return  # no FUSE/network work while preparing/asleep
+        release_unused_memory()
+        now_wall, now_mono = time.time(), time.monotonic()
+        woke = force or detect_time_jump(
+            self._last_wall, self._last_mono, now_wall, now_mono)
+        self._last_wall, self._last_mono = now_wall, now_mono
+        battery = read_battery()
+        self._battery = battery
+        paused = battery_pauses_auto(self.settings, battery)
+        if paused and not self._battery_paused:
+            self.notify(t(self.lang, "notify_error_title"),
+                        t(self.lang, "warn_battery_low",
+                          percent=battery.get("percent") or "?"))
+            # Audit 19: low battery stops the automatic sync that
+            # is already running, not only the next one.
+            self._stop_running_syncs("battery", automatic_only=True)
+        if self._battery_paused and not paused:
+            self.notify("ZsSync", t(self.lang, "info_battery_resumed"))
+            self._auto_mount_done = False
+        self._battery_paused = paused
+        online = network_online()
+        if self._network_was_online is False and online:
+            self.notify("ZsSync", t(self.lang, "info_network_back"))
+            self._auto_mount_done = False
+            # Network return: clear network-error backoff so work
+            # resumes promptly, still one folder at a time.
+            for folder_id in list(self._auto_next_retry):
+                self._auto_next_retry[folder_id] = min(
+                    self._auto_next_retry[folder_id], time.time() + 30)
+        elif self._network_was_online and not online and not initial:
+            self.notify(t(self.lang, "notify_error_title"),
+                        t(self.lang, "warn_network_offline"))
+        self._network_was_online = online
+        if woke and not initial:
+            self._refresh_states_async()
+            self._refresh_all_emblems()
+            self._auto_mount_done = False
+        self._refresh_summary()
+        if not paused and online:
+            self._remount_after_sleep()
+            if getattr(self.settings, "auto_mount", True):
+                self._auto_remount()
+            self._maybe_auto_sync()
+            self._maybe_refresh_pins()
+            self.check_for_updates(manual=False)
+
+    # -- quit / close ---------------------------------------------------------------
+    def quit_app(self):
+        if self._workers and any(w.isRunning() for w in self._workers):
+            answer = ask_yes_no(
+                self, t(self.lang, "quit_confirm_title"),
+                t(self.lang, "quit_workers_running"))
+            if not answer:
+                return
+        mounted = [acc for acc in self._accounts
+                   if self._state_cache.get(acc.id) == core.State.MOUNTED]
+        if mounted and self.account_manager is not None:
+            answer = ask_yes_no_cancel(
+                self, self.lang, t(self.lang, "quit_confirm_title"),
+                t(self.lang, "quit_confirm_mounted"))
+            if answer is None:
+                return
+            if answer:
+                # Unmount in a worker: quitting never freezes the UI
+                # for the unmount timeout. keep_remembered so the
+                # accounts remount at next login.
+                self._quitting = True
+                self.summary_label.setText(t(self.lang, "quit_unmounting"))
+                mgr = self.account_manager
+
+                def job():
+                    errors = []
+                    for acc in mounted:
+                        try:
+                            mgr.unmount_account(acc.id,
+                                                keep_remembered=True)
+                        except Exception as exc:
+                            errors.append(str(getattr(exc, "key", exc)))
+                    return errors
+
+                def done(errors):
+                    if errors:
+                        self._quitting = False
+                        self.show_error(errors[0], {})
+                        return
+                    QApplication.quit()
+
+                self._run_worker(job, on_done=done, quiet=True,
+                                 busy_key="quit-unmount")
+                return
+        self._quitting = True
+        QApplication.quit()
+
+    def closeEvent(self, event):  # noqa: N802 - Qt override
+        if self.tray is not None and not self._quitting:
+            event.ignore()
+            self.hide()
+            return
+        if self.tray is None and not self._quitting:
+            # No tray: closing quits (never an invisible process).
+            # Only a running user operation asks first.
+            if self._busy:
+                answer = ask_yes_no(
+                    self, t(self.lang, "quit_confirm_title"),
+                    t(self.lang, "close_no_tray"))
+                if not answer:
+                    event.ignore()
+                    return
+            self._quitting = True
+            QTimer.singleShot(0, QApplication.quit)
+        super().closeEvent(event)
+
+
+def single_instance_server(window_getter, show: bool = True) -> QLocalServer | None:
+    """Return the server if we are the first instance, else None.
+
+    A second launch connects, asks the first to show its window, and exits.
+    """
+    name = f"zssync-{os.getuid() if hasattr(os, 'getuid') else 'user'}"
+    for _attempt in range(3):
+        socket = QLocalSocket()
+        socket.connectToServer(name)
+        if socket.waitForConnected(300):
+            socket.write(b"show" if show else b"background")
+            socket.waitForBytesWritten(300)
+            socket.disconnectFromServer()
+            return None
+        socket.abort()
+    # No answer: either we are the first instance (stale socket file
+    # from a dead process is removed below) or the running instance
+    # is still starting. Either way this is never an error dialog.
+    QLocalServer.removeServer(name)
+    server = QLocalServer()
+    if not server.listen(name):
+        return server  # cannot listen: still run, just without the guard
+
+    def on_connection():
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.waitForReadyRead(300)
+            message = bytes(conn.readAll())
+            window = window_getter()
+            if window is not None and message != b"background":
+                window.show_and_raise()
+            conn.disconnectFromServer()
+
+    server.newConnection.connect(on_connection)
+    return server
+
+
+CLI_ACTIONS = ("pin", "free", "sync", "share", "unshare")
+
+
+def run_cli_action(action: str, file_paths: list[str]) -> int:
+    """Headless --action handling: no QApplication is created here."""
+    if action not in CLI_ACTIONS or not file_paths:
+        print("Usage: zssync --action pin|free|sync|share|unshare <path>...",
+              file=sys.stderr)
+        return 2
+    paths = core.Paths()
+    paths.ensure_private_dirs()
+    settings = core.load_settings(paths)
+    lang = core.resolve_language(settings.language)
+    if sync_mod is None or not hasattr(sync_mod, "cli_action"):
+        print(t(lang, "err_generic"), file=sys.stderr)
+        return 1
+    # cli_action itself confirms share/unshare (audit 25);
+    # no dialog tool means refusal there, not a silent public link.
+    try:
+        messages = sync_mod.cli_action(action, file_paths, paths, settings)
+    except core.ZsSyncError as exc:
+        fmt = dict(exc.fmt)
+        fmt.pop("log", None)
+        print(t(lang, exc.key, **fmt), file=sys.stderr)
+        return 1
+    except Exception:
+        log.exception("cli action failed")
+        print(t(lang, "err_generic"), file=sys.stderr)
+        return 1
+    # cli_action reports unknown paths as messages (operational failures
+    # raise); an unknown path is still an error for the exit code.
+    unknown = {t(lang, "err_unknown_path", path=str(Path(p).expanduser()))
+               for p in file_paths}
+    failed = False
+    for message in messages or []:
+        if message in unknown:
+            print(message, file=sys.stderr)
+            failed = True
+        else:
+            print(message)
+    if action == "share" and not failed:
+        # From Nemo, stdout goes nowhere: clipboard + warning
+        # notification (public link, revoke path), reported honestly.
+        urls = [m for m in (messages or [])
+                if m.startswith(("https://", "http://"))]
+        if urls and hasattr(sync_mod, "copy_to_clipboard"):
+            copied = sync_mod.copy_to_clipboard(urls[-1])
+            print(t(lang, "share_copied" if copied
+                    else "share_not_copied"))
+            if hasattr(sync_mod, "notify_share_created"):
+                sync_mod.notify_share_created(settings, lang, copied)
+    return 1 if failed else 0
+
+
+def startup_best_effort(paths, settings, account_manager) -> None:
+    """Legacy migration, emblem icons, Nemo actions, autostart.
+
+    Every step is best effort: a failure is logged, never fatal, and
+    nothing here downloads anything."""
+    if account_manager is not None:
+        try:
+            account_manager.accounts()  # includes legacy migration
+        except Exception:
+            log.exception("legacy account migration failed")
+    if sync_mod is not None:
+        assets = find_assets_dir()
+        if assets is not None and hasattr(sync_mod, "install_emblem_icons"):
+            try:
+                sync_mod.install_emblem_icons(paths, assets)
+            except Exception:
+                log.exception("emblem icon install failed")
+        if assets is not None and hasattr(sync_mod,
+                                          "install_app_icons"):
+            try:
+                sync_mod.install_app_icons(paths, assets)
+            except Exception:
+                log.exception("app icon install failed")
+        if hasattr(sync_mod, "install_nemo_actions"):
+            try:
+                sync_mod.install_nemo_actions(paths, nemo_exec_path())
+            except Exception:
+                log.exception("nemo action install failed")
+    # Autostart: create the entry only on first setup. If the user
+    # disabled/removed it in the system afterwards, respect that --
+    # never silently re-enable. Only the settings dialog (explicit
+    # choice) writes it again.
+    if settings.autostart and not core.autostart_system_disabled(paths) \
+            and not paths.autostart_file.exists():
+        icon = find_icon()
+        try:
+            core.set_autostart(paths, True, launcher_path(),
+                               str(icon) if icon else "zssync",
+                               core.resolve_language(settings.language))
+        except OSError:
+            log.exception("autostart setup failed")
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv if argv is None else argv)
+    args = argv[1:]
+    if "--version" in args:
+        print(f"ZsSync {core.__version__}")
+        return 0
+    if "--action" in args:
+        index = args.index("--action")
+        action = args[index + 1] if index + 1 < len(args) else ""
+        return run_cli_action(action, args[index + 2:])
+
+    minimized = "--minimized" in args or "--background" in args
+    force_wizard = "--wizard" in args
+
+    app = QApplication(argv)
+    # Item 44: cap Qt's pixmap/icon cache (default is far larger
+    # than a tray utility needs; live RSS was 146 MB).
+    QPixmapCache.setCacheLimit(2048)  # KB
+    app.setApplicationName("ZsSync")
+    app.setOrganizationName("ZsSync")
+    # Lets the desktop/tray match the window to zssync.desktop and
+    # its Icon=zssync instead of a generic gear (item 30).
+    app.setDesktopFileName("zssync")
+    app.setApplicationDisplayName("ZsSync")
+    apply_system_font(app)
+
+    paths = core.Paths()
+    paths.ensure_private_dirs()
+    # Atomic single-instance lock first (no check-then-listen race);
+    # the local server only carries the "show window" message.
+    instance_lock = acquire_instance_lock(paths)
+    if instance_lock is False:
+        # Fail closed (audit 10): locking itself failed, so we
+        # cannot prove single-instance; refuse to start.
+        lang = core.resolve_language(
+            core.load_settings(paths).language)
+        QMessageBox.critical(None, "ZsSync",
+                             t(lang, "instance_lock_failed"))
+        return 1
+    if instance_lock is None:
+        server = single_instance_server(lambda: None,
+                                        show=not minimized)
+        return 0  # another instance was asked to show itself
+    app._zssync_instance_lock = instance_lock  # held for process life
+    settings = core.load_settings(paths)
+    core.setup_logging(paths)
+    core.harden_config_permissions(paths)
+
+    account_manager = None
+    if accounts_mod is not None:
+        try:
+            account_manager = accounts_mod.AccountManager(paths, settings)
+        except Exception:
+            log.exception("AccountManager creation failed")
+    sync_store = None
+    if sync_mod is not None:
+        try:
+            sync_store = sync_mod.SyncFolderStore(paths)
+        except Exception:
+            log.exception("SyncFolderStore creation failed")
+
+    startup_best_effort(paths, settings, account_manager)
+
+    window_holder: dict = {}
+    server = single_instance_server(lambda: window_holder.get("window"))
+    if server is None:
+        return 0  # another instance is running and was asked to show itself
+
+    window = MainWindow(paths, settings, account_manager=account_manager,
+                        sync_store=sync_store, background=minimized)
+    window_holder["window"] = window
+    # With a tray, closing hides to tray; without one, closing quits
+    # (no invisible process).
+    app.setQuitOnLastWindowClosed(window.tray is None)
+
+    no_accounts = not window._accounts
+    wizard_done = bool(getattr(settings, "wizard_done", False))
+    show_wizard = force_wizard or (no_accounts and not wizard_done
+                                   and not minimized)
+    if minimized and window.tray is not None and not show_wizard:
+        pass  # background start: tray only, no window
+    else:
+        if minimized and window.tray is None:
+            window.notify("ZsSync", t(window.lang, "background_no_tray"))
+        window.show()
+    if show_wizard:
+        ConnectWizard(window).exec()
+        window.refresh()
+        window._refresh_about_async()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,43 @@
+# ZsSync .gitignore
+# Binaries are not in git: fetch-rclone.sh downloads the pinned
+# rclone, tools/make-icons.py generates the PNG icons from SVG.
+# A binárisok nincsenek gitben: a rögzített rclone-t a
+# fetch-rclone.sh tölti le, a PNG ikonokat a tools/make-icons.py
+# állítja elő SVG-ből.
+
+# Downloaded / generated binaries
+vendor/rclone/rclone
+assets/*.png
+docs/*.png
+
+# Build output and packages
+packaging/*.deb
+packaging/build/
+*.deb
+*.tar.gz
+*.sha256
+dist/
+build/
+
+# Python caches and environments
+__pycache__/
+*.pyc
+.venv/
+
+# Local state, sign-in data, secrets — never commit
+rclone.conf
+settings.json
+*.log
+.env
+.env.*
+*.key
+*.pem
+id_rsa*
+*token*
+*secret*
+credentials*
+
+# Working files
+tmp/
+*.tmp
+.backup-*/
