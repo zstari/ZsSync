@@ -8,7 +8,15 @@ rendszert követi, a Beállításokban átkapcsolható.
 
 *In English: [README.md](README.md)*
 
-**1.0.1 verzió.** Javítás: alvás előtt a csatolások ténylegesen leállnak (egy duplikált régi kezelő felülírta a valódit; az 1.0.0 éles alvásban szétfagyott), minden alváslépés naplózódik, a mount naplósorok rövidek.
+**1.0.2 verzió.** Új kiadás jelzésekor választható **Telepítés /
+Most nem** (sáv, értesítés, Névjegy/Beállítások): Telepítésre a
+program letölti a csomagot a rögzített GitHub release-ből,
+ellenőrzi a méretet, a SHA256-ot (ha a release tartalmazza) és a
+csomag nevét/verzióját, leállítja a csatolásokat, és a rendszer
+telepítőjét indítja jelszókéréssel — nem kell GitHubra menni.
+Javítások: Névjegy szövege nagyobb betűskálán levágódott; a
+modális Névjegy ablakból indított frissítéskeresés után az ablak
+kifagyottnak tűnhetett.
 
 **Dokumentumok:** [Biztonság](SECURITY.md) · [Adatvédelem](PRIVACY.md) · [Jogi szöveg](LEGAL.md) · [Harmadik féltől származó összetevők](NOTICE.md) · [Közreműködés](CONTRIBUTING.md) · [English](README.md)
 
@@ -131,10 +139,10 @@ adat csak a csatlakoztatott szolgáltató felé megy.
 
 ### A lehetőség: .deb (javasolt)
 
-Dupla kattintás a `zssync_1.0.1_amd64.deb` fájlra a fájlkezelőben, vagy:
+Dupla kattintás a `zssync_1.0.2_amd64.deb` fájlra a fájlkezelőben, vagy:
 
 ```bash
-sudo apt install ./zssync_1.0.1_amd64.deb
+sudo apt install ./zssync_1.0.2_amd64.deb
 ```
 
 A függőségeket (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin;
@@ -149,7 +157,7 @@ mappádban.
 ### B lehetőség: install.sh (felhasználói, sudo nélkül)
 
 ```bash
-tar -xzf zssync-1.0.1.tar.gz && cd zssync-1.0.1 && ./install.sh
+tar -xzf zssync-1.0.2.tar.gz && cd zssync-1.0.2 && ./install.sh
 ```
 
 A `~/.local/lib/zssync` alá telepít, indítóval a `~/.local/bin/zssync`
@@ -630,7 +638,7 @@ telepítő/eltávolító viselkedését teszt-HOME-os próbák bizonyítják
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # packaging/zssync_1.0.1_amd64.deb készül
+./packaging/build_deb.sh   # packaging/zssync_1.0.2_amd64.deb készül
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reprodukálható
 ```
 

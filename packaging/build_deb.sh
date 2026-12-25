@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ZsSync .deb builder 1.0.1 / ZsSync .deb építő 1.0.1
+# ZsSync .deb builder 1.0.2 / ZsSync .deb építő 1.0.2
 #
-# Builds packaging/zssync_1.0.1_amd64.deb with dpkg-deb. No network, no
+# Builds packaging/zssync_1.0.2_amd64.deb with dpkg-deb. No network, no
 # system update, no sudo. The package itself never runs a system update
 # either: postinst/postrm only refresh the desktop/icon caches, best
 # effort. prerm refuses removal AND upgrade while ZsSync is running
@@ -15,7 +15,7 @@
 # byte-identical .deb. The maintainer field is neutral (no personal
 # e-mail address anywhere in the package; the build checks this).
 #
-# dpkg-deb csomagot épít: packaging/zssync_1.0.1_amd64.deb. Hálózat,
+# dpkg-deb csomagot épít: packaging/zssync_1.0.2_amd64.deb. Hálózat,
 # rendszerfrissítés és sudo nélkül. A csomag sem futtat rendszerfrissítést:
 # a postinst/postrm csak az asztali/ikon gyorsítótárat frissíti, best
 # effort. A prerm megtagadja az eltávolítást, amíg a ZsSync fut vagy
@@ -29,7 +29,7 @@
 # e-mail cím sehol nincs a csomagban; az építés ezt ellenőrzi).
 set -eu
 
-VERSION="1.0.1"
+VERSION="1.0.2"
 # Bundled rclone (0.5.3): pinned, checksum-verified, linux/amd64 --
 # hence Architecture: amd64, not all. The system rclone is never
 # used (Mint's v1.60.1 silently broke sign-in; tested with v1.76.1).
@@ -269,7 +269,7 @@ CHANGELOG_DATE="$(LC_ALL=C date -R -d "@$EPOCH" 2>/dev/null || LC_ALL=C date -R)
 cat > "$BUILD_ROOT/changelog" <<EOF
 zssync ($VERSION) unstable; urgency=medium
 
-  * 1.0.1 (items 48-52): update notification (switchable, no
+  * 1.0.2 (items 48-52): update notification (switchable, no
     telemetry, at most once a day, never installs by itself);
     step-by-step own-Google-client wizard with Console links,
     one-click scope/justification copy and format checks; trash
@@ -280,7 +280,7 @@ zssync ($VERSION) unstable; urgency=medium
     systemd-inhibit delay inhibitor after the QtDBus subscription
     failed live on Mint (item 52), with the failure reason logged
     and shown to the user.
-  * 1.0.1 (48-52. tétel): frissítésjelzés (kapcsolható, telemetria
+  * 1.0.2 (48-52. tétel): frissítésjelzés (kapcsolható, telemetria
     nélkül, naponta legfeljebb egyszer, magától nem telepít);
     lépésenkénti saját-Google-kliens varázsló Console linkekkel,
     egykattintásos scope/indoklás másolással és

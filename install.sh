@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ZsSync installer 1.0.1 / ZsSync telepítő 1.0.1
+# ZsSync installer 1.0.2 / ZsSync telepítő 1.0.2
 #
 # User-level install under ~/.local, no sudo for ZsSync itself.
 # This script NEVER runs a system update (no apt update, no apt upgrade).
@@ -35,7 +35,7 @@ set -u
 # a sane umask is the second line of defence.
 umask 022
 
-VERSION="1.0.1"
+VERSION="1.0.2"
 # Bundled rclone (0.5.2): ZsSync ships its own pinned copy and never
 # uses the system one (Mint's rclone v1.60.1 silently broke sign-in;
 # ZsSync is tested with v1.76.1). The binary is verified against this

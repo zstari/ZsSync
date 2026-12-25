@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -582,13 +582,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "activity_kind_pin_conflict": "kitűzött másolat ütközése (helyi módosítás védve)",
         "activity_kind_pin_cloud_deleted": "kitűzött fájl törölve a felhőből (helyi másolat megmaradt)",
         "set_update_check": "Frissítésjelzés (naponta legfeljebb egyszer)",
-        "set_hint_update_check": "A ZsSync naponta legfeljebb egyszer megnézi a GitHubon, van-e újabb kiadás, és szól, ha van. Semmilyen adatot nem küld rólad, csak a legújabb verzió számát kéri le. Letölteni és telepíteni nem fog magától.",
+        "set_hint_update_check": "A ZsSync naponta legfeljebb egyszer megnézi a GitHubon, van-e újabb kiadás, és szól, ha van. Semmilyen adatot nem küld rólad, csak a legújabb verzió számát kéri le. Telepíteni csak akkor fog, ha te a Telepítés gombot választod.",
         "btn_check_update": "Frissítés keresése",
         "update_available": "Új ZsSync kiadás érhető el: {version} (a tied: {current}).",
         "update_open_release": "Kiadás megnyitása",
         "update_up_to_date": "A ZsSync naprakész ({version}).",
         "update_check_failed": "A frissítéskeresés nem sikerült (nincs net, vagy a GitHub nem válaszol). A program ettől még rendben működik.",
         "update_checking": "Frissítés keresése…",
+        "update_install": "Telepítés",
+        "update_not_now": "Most nem",
+        "update_install_confirm": "Letöltöm és telepítem a ZsSync {version} kiadást. A csatolások leállnak, a rendszer jelszót kér a telepítéshez, utána a ZsSync újraindul. Folytassam?",
+        "update_downloading": "Frissítés letöltése és ellenőrzése…",
+        "update_install_failed": "A frissítés telepítése nem sikerült. A jelenlegi verzió változatlanul működik; részletek a naplóban.",
+        "update_no_package": "Ehhez a kiadáshoz nem találtam telepíthető csomagot. A kiadás oldala megnyitható a böngészőben.",
+        "update_installing": "Telepítés… a rendszer jelszót kérhet.",
         "set_pin_auto_refresh": "Kitűzött másolatok automatikus frissítése",
         "set_hint_pin_auto_refresh": "A kitűzött (offline) másolat követi a felhőbeli változást. Ha a helyi kitűzött másolatot te módosítottad, azt a program sosem írja felül csendben: ütközést jelez a Tevékenység fülön. Felhőből törölt fájl kitűzött másolata megmarad.",
         "btn_trash_versions": "Kuka és korábbi verziók",
@@ -1071,13 +1078,20 @@ STRINGS: dict[str, dict[str, str]] = {
         "activity_kind_pin_conflict": "pinned copy conflict (local change protected)",
         "activity_kind_pin_cloud_deleted": "pinned file deleted in the cloud (local copy kept)",
         "set_update_check": "Update notification (at most once a day)",
-        "set_hint_update_check": "At most once a day, ZsSync checks GitHub for a newer release and tells you if there is one. It sends no data about you, it only asks for the latest version number. It never downloads or installs anything by itself.",
+        "set_hint_update_check": "At most once a day, ZsSync checks GitHub for a newer release and tells you if there is one. It sends no data about you, it only asks for the latest version number. It installs only if you choose the Install button.",
         "btn_check_update": "Check for updates",
         "update_available": "A new ZsSync release is available: {version} (yours: {current}).",
         "update_open_release": "Open release page",
         "update_up_to_date": "ZsSync is up to date ({version}).",
         "update_check_failed": "The update check failed (no network, or GitHub did not answer). The program still works fine.",
         "update_checking": "Checking for updates…",
+        "update_install": "Install",
+        "update_not_now": "Not now",
+        "update_install_confirm": "Download and install ZsSync {version}? Mounts will stop, the system will ask for your password to install, then ZsSync restarts. Continue?",
+        "update_downloading": "Downloading and verifying the update…",
+        "update_install_failed": "Installing the update failed. The current version still works unchanged; details are in the log.",
+        "update_no_package": "No installable package was found for this release. The release page can be opened in the browser.",
+        "update_installing": "Installing… the system may ask for your password.",
         "set_pin_auto_refresh": "Automatically refresh pinned copies",
         "set_hint_pin_auto_refresh": "Pinned (offline) copies follow changes in the cloud. If you changed the local pinned copy yourself, the program never overwrites it silently: it reports a conflict in the Activity tab. A pinned copy of a file deleted in the cloud is kept.",
         "btn_trash_versions": "Trash and earlier versions",
@@ -1617,7 +1631,7 @@ class Settings:
     auto_mount: bool = True
     battery_pause: bool = True
     battery_threshold_percent: int = 20
-    # 1.0.1: update notification (GitHub Releases, no telemetry,
+    # 1.0.2: update notification (GitHub Releases, no telemetry,
     # at most once a day) and pinned-copy auto-refresh.
     update_check: bool = True
     last_update_check_ts: float = 0.0

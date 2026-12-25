@@ -8,7 +8,14 @@ follows the system and can be switched in Settings.
 
 *Magyarul: [README.hu.md](README.hu.md)*
 
-**Version 1.0.1.** Fix: mounts now actually stop before sleep (a duplicate legacy handler had overridden the real one; live suspend froze on 1.0.0), every sleep step is logged, mount log lines are short. 
+**Version 1.0.2.** When a newer release is found, ZsSync now offers
+**Install / Not now** (banner, notification, About/Settings): on
+Install it downloads the package from the fixed GitHub release,
+verifies size, SHA256 (when provided) and package name/version,
+stops mounts, and runs the system installer with its password
+prompt — no need to visit GitHub. Fixes: About text clipped at
+larger text scale; the window could appear frozen after an update
+check started from the modal About dialog.
 
 **Documents:** [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Legal](LEGAL.md) · [Third-party notices](NOTICE.md) · [Contributing](CONTRIBUTING.md) · [Magyarul](README.hu.md)
 
@@ -122,10 +129,10 @@ data goes only to the provider you connected.
 
 ### Option A: .deb (recommended)
 
-Double-click `zssync_1.0.1_amd64.deb` in the file manager, or:
+Double-click `zssync_1.0.2_amd64.deb` in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.0.1_amd64.deb
+sudo apt install ./zssync_1.0.2_amd64.deb
 ```
 
 Dependencies (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin; Nemo,
@@ -139,7 +146,7 @@ in your own home folder.
 ### Option B: install.sh (user-level, no sudo)
 
 ```bash
-tar -xzf zssync-1.0.1.tar.gz && cd zssync-1.0.1 && ./install.sh
+tar -xzf zssync-1.0.2.tar.gz && cd zssync-1.0.2 && ./install.sh
 ```
 
 Installs under `~/.local/lib/zssync` with a launcher at
@@ -588,7 +595,7 @@ uninstaller behaviour is proven by test-HOME trials
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # builds packaging/zssync_1.0.1_amd64.deb
+./packaging/build_deb.sh   # builds packaging/zssync_1.0.2_amd64.deb
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reproducible
 ```
 

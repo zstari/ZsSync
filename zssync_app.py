@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.0.1).
+"""ZsSync PyQt6 interface (1.0.2).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -407,6 +407,23 @@ def ask_yes_no_cancel(parent, lang: str, title: str, text: str):
     if clicked is no:
         return False
     return None
+
+def modal_parent(window):
+    """Parent for a message box that must stay reachable (item 56).
+
+    Live freeze 2026-12-25: a manual update check started from the
+    modal About dialog finished in a worker, and its result box was
+    parented to the main window -- behind the still-open modal
+    About dialog, so nothing could be clicked and the app looked
+    frozen. Parenting to the active modal widget keeps the box on
+    top of the dialog that started the check.
+    """
+    try:
+        modal = QApplication.activeModalWidget()
+    except Exception:
+        modal = None
+    return modal if modal is not None else window
+
 
 # ---------------------------------------------------------------------------
 # Readable type + windows that fit the screen (0.5.2, kept in 0.5.3).
@@ -2211,22 +2228,33 @@ class AboutDialog(QDialog):
         super().__init__(window)
         self.lang = window.lang
         self.setWindowTitle(t(self.lang, "about_title"))
-        self.setMinimumSize(560, 420)
+        # Item 55: at 1.2 text scale the centred labels were clipped
+        # on the left. Scrollable body + smaller minimum + labels
+        # that may shrink/wrap inside the scroll area fix it.
+        self.setMinimumSize(420, 360)
         fit_window(self, 720, 560, window)
         layout = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body_widget = QWidget()
+        body_layout = QVBoxLayout(body_widget)
+        body_layout.setContentsMargins(12, 8, 12, 8)
         icon_label = QLabel()
         icon = app_qicon()
         if not icon.isNull():
             icon_label.setPixmap(icon.pixmap(96, 96))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(icon_label)
+        body_layout.addWidget(icon_label)
         title = QLabel("ZsSync")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         font = title.font()
         font.setPointSizeF(font.pointSizeF() * 1.6)
         font.setBold(True)
         title.setFont(font)
-        layout.addWidget(title)
+        body_layout.addWidget(title)
         for text in (
                 t(self.lang, "about_version",
                   version=core.__version__),
@@ -2237,8 +2265,13 @@ class AboutDialog(QDialog):
             label = QLabel(text)
             label.setWordWrap(True)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(label)
-        layout.addStretch(1)
+            label.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                QSizePolicy.Policy.Preferred)
+            label.setMinimumWidth(0)
+            body_layout.addWidget(label)
+        body_layout.addStretch(1)
+        scroll.setWidget(body_widget)
+        layout.addWidget(scroll, 1)
         self.check_update_btn = QPushButton(
             t(self.lang, "btn_check_update"))
         self.check_update_btn.clicked.connect(
@@ -3435,6 +3468,11 @@ class MainWindow(QMainWindow):
         top = QHBoxLayout()
         self.summary_label = QLabel()
         self.summary_label.setWordWrap(True)
+        # Item 55/57: at 1.2 text scale main-window texts were
+        # clipped on the left; labels must shrink and wrap.
+        self.summary_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.summary_label.setMinimumWidth(0)
         top.addWidget(self.summary_label, 1)
         self.wizard_btn = QPushButton()
         self.settings_btn = QPushButton()
@@ -3459,9 +3497,22 @@ class MainWindow(QMainWindow):
         self.update_btn = QPushButton()
         self.update_btn.setVisible(False)
         self.update_btn.clicked.connect(self._open_release_page)
+        self.update_install_btn = QPushButton()
+        self.update_install_btn.setVisible(False)
+        self.update_install_btn.clicked.connect(
+            self._confirm_update_install)
+        self.update_dismiss_btn = QPushButton()
+        self.update_dismiss_btn.setVisible(False)
+        self.update_dismiss_btn.clicked.connect(
+            self._dismiss_update_banner)
         self._release_url = ""
+        self._update_asset = None
+        self._update_version = ""
+        self._update_cancel = threading.Event()
         update_row = QHBoxLayout()
         update_row.addWidget(self.update_label, 1)
+        update_row.addWidget(self.update_install_btn)
+        update_row.addWidget(self.update_dismiss_btn)
         update_row.addWidget(self.update_btn)
         layout.addLayout(update_row)
 
@@ -3483,6 +3534,11 @@ class MainWindow(QMainWindow):
         self.info_label.setWordWrap(True)
         self.warn_label = QLabel()
         self.warn_label.setWordWrap(True)
+        for _label in (self.storage_label, self.info_label,
+                       self.warn_label, self.update_label):
+            _label.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                 QSizePolicy.Policy.Preferred)
+            _label.setMinimumWidth(0)
         # Bottom status/warning texts live in a scroll area with a
         # font-scaled minimum height: at 1.2 text scale the warning
         # was clipped at the window bottom (item 30).
@@ -4235,10 +4291,19 @@ class MainWindow(QMainWindow):
                 version = str(result.get("latest_version") or "")
                 self._release_url = str(
                     result.get("release_url") or "")
+                self._update_asset = result.get("asset")
+                self._update_version = version
                 text = t(self.lang, "update_available",
                          version=version, current=core.__version__)
                 self.update_label.setText(text)
                 self.update_label.setVisible(True)
+                self.update_install_btn.setText(
+                    t(self.lang, "update_install"))
+                self.update_install_btn.setVisible(
+                    self._update_asset is not None)
+                self.update_dismiss_btn.setText(
+                    t(self.lang, "update_not_now"))
+                self.update_dismiss_btn.setVisible(True)
                 self.update_btn.setText(
                     t(self.lang, "update_open_release"))
                 self.update_btn.setVisible(bool(self._release_url))
@@ -4246,23 +4311,174 @@ class MainWindow(QMainWindow):
                     self._update_notified_version = version
                     self.notify("ZsSync", text)
                 if manual:
-                    QMessageBox.information(self, "ZsSync", text)
+                    self._offer_update_install(text)
             elif manual:
                 self._refresh_summary()
                 if status == "up_to_date":
                     QMessageBox.information(
-                        self, "ZsSync",
+                        modal_parent(self), "ZsSync",
                         t(self.lang, "update_up_to_date",
                           version=core.__version__))
                 elif status in ("error", "disabled"):
                     QMessageBox.warning(
-                        self, t(self.lang, "err_title"),
+                        modal_parent(self),
+                        t(self.lang, "err_title"),
                         t(self.lang, "update_check_failed"))
             if manual:
                 self._refresh_summary()
 
         self._run_worker(job, on_done=done, quiet=True,
                          busy_key="update-check")
+
+    def _dismiss_update_banner(self):
+        self.update_label.setVisible(False)
+        self.update_install_btn.setVisible(False)
+        self.update_dismiss_btn.setVisible(False)
+        self.update_btn.setVisible(False)
+
+    def _offer_update_install(self, text):
+        """Install / Not now choice (item 54), modal-safe (56)."""
+        parent = modal_parent(self)
+        if self._update_asset is None:
+            QMessageBox.information(
+                parent, "ZsSync",
+                text + "\n" + t(self.lang, "update_no_package"))
+            return
+        box = QMessageBox(QMessageBox.Icon.Question, "ZsSync", text,
+                          QMessageBox.StandardButton.NoButton, parent)
+        install = box.addButton(
+            t(self.lang, "update_install"),
+            QMessageBox.ButtonRole.AcceptRole)
+        not_now = box.addButton(
+            t(self.lang, "update_not_now"),
+            QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(not_now)
+        box.exec()
+        if box.clickedButton() is install:
+            self._confirm_update_install()
+
+    def _confirm_update_install(self):
+        if update_mod is None or self._update_asset is None:
+            QMessageBox.warning(
+                modal_parent(self), t(self.lang, "err_title"),
+                t(self.lang, "update_no_package"))
+            return
+        if "update-install" in self._busy:
+            return
+        if not ask_yes_no(
+                modal_parent(self), "ZsSync",
+                t(self.lang, "update_install_confirm",
+                  version=self._update_version),
+                default_no=True):
+            return
+        self._start_update_install()
+
+    def _start_update_install(self):
+        """Download+verify on a worker (cancellable), then stop
+        mounts and hand over to the system installer helper."""
+        asset = dict(self._update_asset or {})
+        dest_dir = str(Path(self.paths.cache_dir) / "update") \
+            if getattr(self.paths, "cache_dir", None) else str(
+                Path.home() / ".cache" / "zssync" / "update")
+        self._update_cancel = threading.Event()
+        cancel = self._update_cancel
+        self.summary_label.setText(
+            t(self.lang, "update_downloading"))
+        self.update_install_btn.setText(
+            t(self.lang, "btn_cancel"))
+        self.update_install_btn.setVisible(True)
+        try:
+            self.update_install_btn.clicked.disconnect()
+        except Exception:
+            pass
+        self.update_install_btn.clicked.connect(cancel.set)
+
+        def job():
+            return update_mod.download_update(
+                asset, dest_dir,
+                cancelled=cancel.is_set)
+
+        def done(result):
+            self._reset_update_install_btn()
+            result = result or {}
+            if result.get("status") != "ok":
+                log.warning("update download failed: %s",
+                            result.get("error"))
+                self._refresh_summary()
+                if result.get("error") != "cancelled":
+                    QMessageBox.warning(
+                        modal_parent(self),
+                        t(self.lang, "err_title"),
+                        t(self.lang, "update_install_failed"))
+                return
+            self._install_downloaded_update(str(result["path"]))
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="update-install")
+
+    def _reset_update_install_btn(self):
+        try:
+            self.update_install_btn.clicked.disconnect()
+        except Exception:
+            pass
+        self.update_install_btn.setText(
+            t(self.lang, "update_install"))
+        self.update_install_btn.clicked.connect(
+            self._confirm_update_install)
+
+    def _install_downloaded_update(self, package_path):
+        """Stop mounts, launch installer helper, quit (item 54).
+
+        The helper waits for this process to exit (prerm refuses
+        upgrade under a running instance), runs pkexec dpkg -i
+        with the system password prompt, then relaunches ZsSync.
+        """
+        self.summary_label.setText(
+            t(self.lang, "update_installing"))
+        mounted = [acc for acc in self._accounts
+                   if self._state_cache.get(acc.id)
+                   == core.State.MOUNTED]
+        mgr = self.account_manager
+
+        def job():
+            errors = []
+            if mgr is not None:
+                for acc in mounted:
+                    try:
+                        mgr.unmount_account(
+                            acc.id, keep_remembered=True)
+                    except Exception as exc:
+                        errors.append(
+                            str(getattr(exc, "key", exc)))
+            return errors
+
+        def done(errors):
+            if errors:
+                log.warning("update install: unmount failed: %s",
+                            errors)
+                self._refresh_summary()
+                QMessageBox.warning(
+                    modal_parent(self), t(self.lang, "err_title"),
+                    t(self.lang, "update_install_failed"))
+                return
+            log_path = None
+            try:
+                log_path = str(Path(self.paths.log_dir)
+                               / "update-install.log")
+            except Exception:
+                log_path = None
+            if not update_mod.launch_installer(
+                    package_path, log_path=log_path):
+                self._refresh_summary()
+                QMessageBox.warning(
+                    modal_parent(self), t(self.lang, "err_title"),
+                    t(self.lang, "update_install_failed"))
+                return
+            self._quitting = True
+            QApplication.quit()
+
+        self._run_worker(job, on_done=done, quiet=True,
+                         busy_key="update-unmount")
 
     # -- pinned auto-refresh (item 51) ------------------------------------
     def _maybe_refresh_pins(self):
@@ -4324,15 +4540,25 @@ class MainWindow(QMainWindow):
     def notify(self, title: str, body: str):
         if not getattr(self.settings, "notifications", True):
             return
-        sent = False
-        if sync_mod is not None and hasattr(sync_mod, "notify"):
-            try:
-                sent = bool(sync_mod.notify(
-                    self.settings, title, body, icon=find_icon()))
-            except Exception:
-                log.exception("notify failed")
-        if not sent and self.tray is not None:
-            self.tray.showMessage(title, body, app_qicon())
+        # Item 56: notify-send can block for seconds; never on the
+        # GUI thread (it froze the window after an update check).
+        settings = self.settings
+
+        def send():
+            sent = False
+            if sync_mod is not None and hasattr(sync_mod, "notify"):
+                try:
+                    sent = bool(sync_mod.notify(
+                        settings, title, body, icon=find_icon()))
+                except Exception:
+                    log.exception("notify failed")
+            return sent
+
+        def done(sent):
+            if not sent and self.tray is not None:
+                self.tray.showMessage(title, body, app_qicon())
+
+        self._run_worker(send, on_done=done, quiet=True)
 
     # -- state / refresh -----------------------------------------------------------
     def _account_state(self, account):
@@ -5901,11 +6127,12 @@ class MainWindow(QMainWindow):
             failed = []
             for acc in targets:
                 try:
-                    if mgr.is_mounted_account(acc):
-                        continue
-                    mgr.mount_account(acc.id, icon_file=icon)
-                except Exception:
-                    log.exception("auto-remount failed for %s", acc.id)
+                    self._mount_with_retry(mgr, acc, icon)
+                except Exception as exc:
+                    log.warning(
+                        "auto-remount failed for %s: %s", acc.id,
+                        getattr(exc, "key", None)
+                        or type(exc).__name__)
                     failed.append(acc.label)
             return failed
 
@@ -6081,8 +6308,16 @@ class MainWindow(QMainWindow):
             except Exception:
                 mounted = (self._state_cache.get(acc.id)
                            == core.State.MOUNTED)
-            if mounted:
+            # Item 57: live check alone missed google-drive once
+            # (stale/duplicate mount not recognised), so it was
+            # never stopped. Union with the state cache and log.
+            cached = (self._state_cache.get(acc.id)
+                      == core.State.MOUNTED)
+            if mounted or cached:
                 ids.append(acc.id)
+            else:
+                log.info("sleep: %s not mounted, skipped", acc.id)
+        log.info("sleep: mounts to stop: %s", ", ".join(ids))
         return ids
 
     def _on_prepare_for_sleep(self, sleeping):
@@ -6186,6 +6421,43 @@ class MainWindow(QMainWindow):
         self._remount_after_sleep()
         self._env_tick(force=True)
 
+    def _mount_with_retry(self, mgr, acc, icon, attempts=4):
+        """Mount with backoff (item 57).
+
+        Live 2026-12-25: after wake google-drive failed once
+        (network not ready / stale mountpoint), then mounted by
+        itself later, but the user still got an error. Retry with
+        delay, clear a stale mountpoint between attempts, log the
+        reason each time; raise only after the last attempt so the
+        caller notifies only on final failure.
+        """
+        last_exc = None
+        for attempt in range(1, attempts + 1):
+            try:
+                if mgr.is_mounted_account(acc):
+                    return
+                mgr.mount_account(acc.id, icon_file=icon)
+                if attempt > 1:
+                    log.info("remount %s ok on attempt %d",
+                             acc.id, attempt)
+                return
+            except Exception as exc:
+                last_exc = exc
+                reason = getattr(exc, "key", None) or type(exc).__name__
+                log.warning(
+                    "remount %s attempt %d/%d failed: %s",
+                    acc.id, attempt, attempts, reason)
+                if attempt < attempts:
+                    # Clear a stale/busy mountpoint, then wait for
+                    # the network to come back after wake.
+                    try:
+                        if hasattr(mgr, "unmount_for_sleep"):
+                            mgr.unmount_for_sleep(acc.id, 2.0)
+                    except Exception:
+                        pass
+                    time.sleep((2, 5, 10)[min(attempt - 1, 2)])
+        raise last_exc
+
     def _remount_after_sleep(self):
         """Restore exactly the mounts stopped for sleep (item 47)."""
         if self._sleeping or self._sleep_preparing:
@@ -6208,12 +6480,13 @@ class MainWindow(QMainWindow):
             restored, failed = [], []
             for acc in targets:
                 try:
-                    if not mgr.is_mounted_account(acc):
-                        mgr.mount_account(acc.id, icon_file=icon)
+                    self._mount_with_retry(mgr, acc, icon)
                     restored.append(acc.id)
-                except Exception:
-                    log.exception("sleep: remount failed for %s",
-                                  acc.id)
+                except Exception as exc:
+                    log.warning(
+                        "sleep: remount failed for %s: %s", acc.id,
+                        getattr(exc, "key", None)
+                        or type(exc).__name__)
                     failed.append(acc.label)
             return restored, failed
 
