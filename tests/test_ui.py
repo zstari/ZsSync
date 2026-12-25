@@ -109,7 +109,8 @@ class UiTestCase(unittest.TestCase):
         self.assertEqual(self.window.activity_tabs.count(), 2)
 
     def test_account_list_shows_fake_account(self):
-        self.assertEqual(self.window.accounts_list.count(), 1)
+        # 1 account card + the add-service card (1.1.0).
+        self.assertEqual(self.window.accounts_list.count(), 2)
         self.assertIn("Google Drive", self.window.accounts_list.item(0).text())
 
     def test_language_switch_relabels(self):

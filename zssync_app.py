@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.0.2).
+"""ZsSync PyQt6 interface (1.1.0).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -28,14 +28,15 @@ from pathlib import Path
 
 from PyQt6.QtCore import (QObject, QSize, Qt, QThread, QTimer, QUrl,
                           pyqtSignal)
-from PyQt6.QtGui import (QAction, QDesktopServices, QFont, QIcon,
-                         QPixmap, QPixmapCache)
+from PyQt6.QtGui import (QAction, QColor, QDesktopServices, QFont,
+                         QIcon, QPalette, QPixmap, QPixmapCache)
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
     QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QPushButton, QRadioButton, QScrollArea, QSpinBox, QSystemTrayIcon, QMenu,
+    QFrame, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea,
+    QSpinBox, QSystemTrayIcon, QMenu,
     QHeaderView, QSizePolicy, QTabWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout,
     QWidget, QWizard, QWizardPage,
@@ -298,6 +299,19 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "set_thumbnailer_hint": "Figyelem: a thumbnailer MIME-típusonként az egész rendszerre szól. A segéd a csatolásokon kívül a rendszer előnézet-készítőjére bízza a munkát, de ez Nemóban még nincs bizonyítva, és a felhőmappák előnézet-tiltása miatt ott esetleg nem is hívódik meg. Csak akkor kapcsold be, ha ezt érted; kikapcsoláskor a regisztrációt eltávolítom.",
         "set_thumbnailer_done": "A kísérleti thumbnailer beállítása kész. A Nemo újraindítása után derül ki, használja-e.",
         "set_thumbnailer_failed": "A thumbnailer beállítását nem sikerült elvégezni; semmi nem változott a helyi előnézetekben.",
+        "app_subtitle": "Felhőszinkron Linuxra",
+        "accounts_heading": "Fiókok",
+        "accounts_subheading": "Csatolt felhőszolgáltatások és tárolók",
+        "accounts_search": "Keresés a fiókok között…",
+        "add_service": "Új szolgáltatás hozzáadása",
+        "add_service_hint": "Google Drive, OneDrive, MEGA, Box, titkosított mappa",
+        "storage_percent_used": "{percent}% felhasználva",
+        "card_last_sync": "Utolsó szinkron: {when}",
+        "card_never_synced": "Még nem szinkronizált",
+        "card_mounted": "● Csatolva",
+        "card_not_mounted": "○ Nincs csatolva",
+        "files_state_pinned": "📌 Rögzítve, offline elérhető",
+        "files_state_synced": "✓ Szinkronizálva",
         "about_license": "A ZsSync saját kódja MIT licencű. A felület PyQt6-ot használ (GPLv3, rendszerszintű függőség, nem része a csomagnak); a PyQt6-tal együtt terjesztett változatra a GPLv3 feltételei vonatkoznak. A becsomagolt rclone MIT licencű. Részletek a LICENSE fájlban.",
     },
     "en": {
@@ -339,6 +353,19 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "set_thumbnailer_hint": "Warning: a thumbnailer applies system-wide per MIME type. The helper delegates outside mounts to the system preview maker, but this is not yet proven in Nemo, and the cloud folders' thumbnail opt-out may mean it is never called there. Enable it only if you understand this; turning it off removes the registration.",
         "set_thumbnailer_done": "Experimental thumbnailer setting done. Restart Nemo to see whether it uses it.",
         "set_thumbnailer_failed": "The thumbnailer setting could not be completed; local previews are unchanged.",
+        "app_subtitle": "Cloud sync for Linux",
+        "accounts_heading": "Accounts",
+        "accounts_subheading": "Connected cloud services and storage",
+        "accounts_search": "Search accounts…",
+        "add_service": "Add a new service",
+        "add_service_hint": "Google Drive, OneDrive, MEGA, Box, encrypted folder",
+        "storage_percent_used": "{percent}% used",
+        "card_last_sync": "Last sync: {when}",
+        "card_never_synced": "Never synced yet",
+        "card_mounted": "● Mounted",
+        "card_not_mounted": "○ Not mounted",
+        "files_state_pinned": "📌 Pinned, available offline",
+        "files_state_synced": "✓ Synced",
         "about_license": "ZsSync's own code is MIT-licensed. The interface uses PyQt6 (GPLv3, a system dependency, not part of the package); a version distributed together with PyQt6 is subject to the GPLv3 terms. The bundled rclone is MIT-licensed. See the LICENSE file.",
     },
 }
@@ -613,6 +640,116 @@ def state_qicon(state: str) -> QIcon:
             if cand.is_file():
                 return QIcon(str(cand))
     return app_qicon()
+
+
+def provider_qicon(provider: str) -> QIcon:
+    """Shipped provider icon (assets/zssync-<provider>-*.png)."""
+    name = {"drive": "drive", "onedrive": "onedrive", "mega": "mega",
+            "box": "box", "crypt": "crypt"}.get(provider or "")
+    if name:
+        themed = QIcon.fromTheme(f"zssync-{name}")
+        if not themed.isNull():
+            return themed
+        assets = find_assets_dir()
+        if assets is not None:
+            icon = QIcon()
+            for size in (32, 48, 64, 128):
+                cand = assets / f"zssync-{name}-{size}.png"
+                if cand.is_file():
+                    icon.addFile(str(cand))
+            if not icon.isNull():
+                return icon
+    return app_qicon()
+
+
+def is_dark_theme(palette=None) -> bool:
+    """Follow the system theme: dark when the window colour is dark."""
+    try:
+        if palette is None:
+            app = QApplication.instance()
+            palette = app.palette() if app is not None else None
+        if palette is None:
+            return False
+        return palette.color(QPalette.ColorRole.Window).lightness() < 128
+    except Exception:
+        return False
+
+
+def build_stylesheet(dark: bool) -> str:
+    """1.1.0 interface refresh: rounded cards, sidebar, roomy layout.
+
+    Colours follow the system light/dark theme; no fixed light-only
+    palette. Text sizes stay relative so the system font scale
+    (e.g. 1.2) keeps working without clipping.
+    """
+    if dark:
+        bg, panel, card, border = "#161a22", "#1d222d", "#222836", "#333b4d"
+        text, muted, accent = "#eef1f6", "#9aa6b8", "#3d8bff"
+        accent_soft, ok_bg, ok_text = "#173a2a", "#173a2a", "#5fd68b"
+        hover, input_bg = "#262e3f", "#1a1f2a"
+    else:
+        bg, panel, card, border = "#f4f6fa", "#eef2f8", "#ffffff", "#dbe2ee"
+        text, muted, accent = "#16233a", "#5b6b82", "#1f6fe0"
+        accent_soft, ok_bg, ok_text = "#e3eefc", "#e2f4e7", "#177245"
+        hover, input_bg = "#e8eef7", "#ffffff"
+    return f"""
+    QMainWindow, QDialog {{ background: {bg}; color: {text}; }}
+    QWidget {{ color: {text}; }}
+    QLabel {{ background: transparent; }}
+    QLabel#muted {{ color: {muted}; }}
+    QLabel#title {{ font-size: 17pt; font-weight: 700; }}
+    QLabel#heading {{ font-size: 15pt; font-weight: 700; }}
+    QLabel#cardName {{ font-size: 12pt; font-weight: 700; }}
+    QLabel#pillOk {{ background: {ok_bg}; color: {ok_text};
+        border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
+    QLabel#pillOff {{ background: {hover}; color: {muted};
+        border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
+    QFrame#sidebar {{ background: {panel}; border: none;
+        border-right: 1px solid {border}; }}
+    QFrame#card {{ background: {card}; border: 1px solid {border};
+        border-radius: 14px; }}
+    QFrame#addCard {{ background: transparent;
+        border: 2px dashed {border}; border-radius: 14px; }}
+    QListWidget#nav {{ background: transparent; border: none;
+        outline: none; }}
+    QListWidget#nav::item {{ border-radius: 10px; padding: 9px 10px;
+        margin: 2px 4px; }}
+    QListWidget#nav::item:hover {{ background: {hover}; }}
+    QListWidget#nav::item:selected {{ background: {accent_soft};
+        color: {accent}; font-weight: 700; }}
+    QListWidget, QTreeWidget {{ background: {card};
+        border: 1px solid {border}; border-radius: 12px;
+        alternate-background-color: {panel}; outline: none; }}
+    QListWidget::item {{ border-radius: 8px; padding: 4px; }}
+    QListWidget::item:selected, QTreeWidget::item:selected {{
+        background: {accent_soft}; color: {text}; }}
+    QTreeWidget::item {{ padding: 5px 4px; }}
+    QHeaderView::section {{ background: {panel}; color: {muted};
+        border: none; border-bottom: 1px solid {border};
+        padding: 7px 8px; font-weight: 600; }}
+    QPushButton {{ background: {card}; border: 1px solid {border};
+        border-radius: 9px; padding: 7px 14px; }}
+    QPushButton:hover {{ background: {hover}; }}
+    QPushButton:disabled {{ color: {muted}; }}
+    QPushButton#primary {{ background: {accent}; color: #ffffff;
+        border: 1px solid {accent}; font-weight: 700; }}
+    QPushButton#primary:hover {{ background: {accent}; }}
+    QPushButton#navBtn {{ background: transparent; border: none;
+        text-align: left; padding: 9px 14px; border-radius: 10px; }}
+    QPushButton#navBtn:hover {{ background: {hover}; }}
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{
+        background: {input_bg}; border: 1px solid {border};
+        border-radius: 9px; padding: 6px 10px; }}
+    QProgressBar {{ background: {hover}; border: none;
+        border-radius: 4px; height: 8px; text-align: center; }}
+    QProgressBar::chunk {{ background: {accent}; border-radius: 4px; }}
+    QTabWidget::pane {{ border: none; background: transparent; }}
+    QScrollArea {{ border: none; background: transparent; }}
+    QMenu {{ background: {card}; border: 1px solid {border};
+        border-radius: 10px; padding: 6px; }}
+    QMenu::item {{ border-radius: 7px; padding: 6px 22px; }}
+    QMenu::item:selected {{ background: {accent_soft}; }}
+    """
 
 
 def launcher_path() -> str:
@@ -1295,8 +1432,7 @@ def apply_custom_icons(paths, account, rows, thumbs, *,
         return 0
     runner = runner or subprocess.run
     mount = account_mount_path(account)
-    meta = {rel: (size, mtime) for _n, rel, is_dir, size, mtime, _c
-            in rows if not is_dir}
+    meta = {row[1]: (row[3], row[4]) for row in rows if not row[2]}
     try:
         state = json.loads(custom_icon_state_file(paths).read_text(
             encoding="utf-8"))
@@ -3463,8 +3599,87 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(920, 600)
         fit_window(self, 1220, 800)
 
+        # 1.1.0 interface refresh: sidebar navigation, header with
+        # logo, account cards. The QTabWidget stays as the page
+        # container (tab bar hidden, sidebar drives it) so every
+        # existing page, signal and test keeps working unchanged.
+        self.setStyleSheet(build_stylesheet(is_dark_theme()))
         central = QWidget()
-        layout = QVBoxLayout(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setMinimumWidth(216)
+        sidebar.setMaximumWidth(260)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(14, 16, 14, 14)
+        side.setSpacing(6)
+        header = QHBoxLayout()
+        self.logo_label = QLabel()
+        logo = app_qicon().pixmap(40, 40)
+        if not logo.isNull():
+            self.logo_label.setPixmap(logo)
+        header.addWidget(self.logo_label)
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        self.title_label = QLabel("ZsSync")
+        self.title_label.setObjectName("title")
+        self.subtitle_label = QLabel()
+        self.subtitle_label.setObjectName("muted")
+        self.subtitle_label.setWordWrap(True)
+        titles.addWidget(self.title_label)
+        titles.addWidget(self.subtitle_label)
+        header.addLayout(titles, 1)
+        side.addLayout(header)
+        side.addSpacing(14)
+        self.nav_list = QListWidget()
+        self.nav_list.setObjectName("nav")
+        self.nav_list.setIconSize(QSize(20, 20))
+        for theme_icon in ("system-users", "folder", "folder-sync",
+                           "view-history"):
+            item = QListWidgetItem()
+            nav_icon = QIcon.fromTheme(theme_icon)
+            item.setIcon(nav_icon if not nav_icon.isNull()
+                         else app_qicon())
+            self.nav_list.addItem(item)
+        self.nav_list.setCurrentRow(0)
+        self.nav_list.currentRowChanged.connect(
+            lambda row: self.tabs.setCurrentIndex(row)
+            if 0 <= row < 4 else None)
+        side.addWidget(self.nav_list, 1)
+        self.wizard_btn = QPushButton()
+        self.settings_btn = QPushButton()
+        self.help_btn = QPushButton()
+        self.about_btn = QPushButton()
+        for btn, theme_icon in (
+                (self.settings_btn, "preferences-system"),
+                (self.help_btn, "help-browser"),
+                (self.about_btn, "help-about")):
+            btn.setObjectName("navBtn")
+            nav_icon = QIcon.fromTheme(theme_icon)
+            if not nav_icon.isNull():
+                btn.setIcon(nav_icon)
+        self.wizard_btn.setObjectName("primary")
+        self.wizard_btn.clicked.connect(self._open_wizard)
+        self.settings_btn.clicked.connect(self._open_settings)
+        self.help_btn.clicked.connect(
+            lambda: HelpDialog(self).exec())
+        self.about_btn.clicked.connect(
+            lambda: AboutDialog(self).exec())
+        side.addWidget(self.settings_btn)
+        side.addWidget(self.help_btn)
+        side.addWidget(self.about_btn)
+        self.version_label = QLabel(f"ZsSync {core.__version__}")
+        self.version_label.setObjectName("muted")
+        side.addWidget(self.version_label)
+        root.addWidget(sidebar)
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setSpacing(10)
         top = QHBoxLayout()
         self.summary_label = QLabel()
         self.summary_label.setWordWrap(True)
@@ -3474,20 +3689,6 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.summary_label.setMinimumWidth(0)
         top.addWidget(self.summary_label, 1)
-        self.wizard_btn = QPushButton()
-        self.settings_btn = QPushButton()
-        self.help_btn = QPushButton()
-        self.about_btn = QPushButton()
-        self.wizard_btn.clicked.connect(self._open_wizard)
-        self.settings_btn.clicked.connect(self._open_settings)
-        self.help_btn.clicked.connect(
-            lambda: HelpDialog(self).exec())
-        self.about_btn.clicked.connect(
-            lambda: AboutDialog(self).exec())
-        top.addWidget(self.wizard_btn)
-        top.addWidget(self.help_btn)
-        top.addWidget(self.about_btn)
-        top.addWidget(self.settings_btn)
         layout.addLayout(top)
         # Item 48: update banner, hidden until a newer release is
         # known. Link only; nothing downloads by itself.
@@ -3517,6 +3718,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(update_row)
 
         self.tabs = QTabWidget()
+        self.tabs.tabBar().hide()
         self.accounts_tab = self._build_accounts_tab()
         self.files_tab = self._build_files_tab()
         self.sync_tab = self._build_sync_tab()
@@ -3526,6 +3728,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.sync_tab, "")
         self.tabs.addTab(self.activity_tab, "")
         self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.currentChanged.connect(
+            lambda index: self.nav_list.setCurrentRow(index)
+            if self.nav_list.currentRow() != index else None)
         layout.addWidget(self.tabs, 1)
 
         self.storage_label = QLabel()
@@ -3556,6 +3761,7 @@ class MainWindow(QMainWindow):
         self._bottom_scroll.setMinimumHeight(3 * line)
         self._bottom_scroll.setMaximumHeight(6 * line)
         layout.addWidget(self._bottom_scroll)
+        root.addWidget(content, 1)
         self.setCentralWidget(central)
 
         self.tray = None
@@ -3631,14 +3837,41 @@ class MainWindow(QMainWindow):
 
     def _build_accounts_tab(self) -> QWidget:
         tab = QWidget()
-        layout = QHBoxLayout(tab)
+        outer = QVBoxLayout(tab)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(10)
+        head = QHBoxLayout()
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        self.accounts_heading = QLabel()
+        self.accounts_heading.setObjectName("heading")
+        self.accounts_subheading = QLabel()
+        self.accounts_subheading.setObjectName("muted")
+        self.accounts_subheading.setWordWrap(True)
+        titles.addWidget(self.accounts_heading)
+        titles.addWidget(self.accounts_subheading)
+        head.addLayout(titles, 1)
+        self.accounts_search = QLineEdit()
+        self.accounts_search.setClearButtonEnabled(True)
+        self.accounts_search.setMinimumWidth(200)
+        self.accounts_search.textChanged.connect(
+            self._filter_account_cards)
+        head.addWidget(self.accounts_search)
+        outer.addLayout(head)
+        layout = QHBoxLayout()
+        layout.setSpacing(12)
         self.accounts_list = QListWidget()
         self.accounts_list.setWordWrap(True)
         self.accounts_list.setMinimumWidth(380)
+        self.accounts_list.setSpacing(10)
+        self.accounts_list.setIconSize(QSize(44, 44))
         self.accounts_list.currentItemChanged.connect(
             lambda *_: self._update_account_buttons())
+        self.accounts_list.itemClicked.connect(
+            self._account_card_clicked)
         layout.addWidget(self.accounts_list, 1)
         self.add_account_btn = QPushButton()
+        self.add_account_btn.setObjectName("primary")
         self.add_crypt_btn = QPushButton()
         self.mount_btn = QPushButton()
         self.unmount_btn = QPushButton()
@@ -3665,7 +3898,154 @@ class MainWindow(QMainWindow):
             self.unmount_btn, self.open_btn, self.share_btn,
             self.unshare_btn, self.trash_btn, self.remove_account_btn,
             self.orphan_btn, self.refresh_accounts_btn]))
+        outer.addLayout(layout, 1)
         return tab
+
+    def _filter_account_cards(self, text: str):
+        needle = (text or "").casefold()
+        for i in range(self.accounts_list.count()):
+            item = self.accounts_list.item(i)
+            if item.data(Qt.ItemDataRole.UserRole + 2):
+                item.setHidden(False)  # add-service card always shows
+                continue
+            item.setHidden(bool(needle)
+                           and needle not in item.text().casefold())
+
+    def _account_card_clicked(self, item):
+        if item is not None and item.data(Qt.ItemDataRole.UserRole + 2):
+            self._open_wizard()
+
+    def _account_last_sync(self, acc):
+        last = None
+        for folder in getattr(self, "_folders", []):
+            if folder.account_id == acc.id and \
+                    getattr(folder, "last_sync", None):
+                last = max(last or 0, folder.last_sync)
+        return last
+
+    def _account_card(self, acc) -> QWidget:
+        """1.1.0 account card: real data only.
+
+        Provider icon, name, mounted pill, storage bar with percent
+        (only when the provider reported a total), last sync from
+        sync folders, Mount/Open buttons. E-mail shows only when
+        the provider actually gave one (drive_email)."""
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(16, 14, 16, 14)
+        box.setSpacing(8)
+        head = QHBoxLayout()
+        icon_label = QLabel()
+        pixmap = provider_qicon(acc.provider).pixmap(44, 44)
+        if not pixmap.isNull():
+            icon_label.setPixmap(pixmap)
+        head.addWidget(icon_label)
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        name = QLabel(acc.label)
+        name.setObjectName("cardName")
+        name.setWordWrap(True)
+        titles.addWidget(name)
+        sub = provider_label(self.lang, acc.provider)
+        if getattr(acc, "drive_email", ""):
+            sub = f"{sub} • {acc.drive_email}"
+        sub_label = QLabel(sub)
+        sub_label.setObjectName("muted")
+        sub_label.setWordWrap(True)
+        titles.addWidget(sub_label)
+        head.addLayout(titles, 1)
+        mounted = self._account_state(acc) == core.State.MOUNTED
+        pill = QLabel(t(self.lang, "card_mounted" if mounted
+                        else "card_not_mounted"))
+        pill.setObjectName("pillOk" if mounted else "pillOff")
+        head.addWidget(pill)
+        box.addLayout(head)
+        about = self._about_cache.get(acc.id) or {}
+        used, total = about.get("used"), about.get("total")
+        if total:
+            percent = max(0, min(100, round(
+                100 * int(used or 0) / int(total))))
+            row = QHBoxLayout()
+            row.addWidget(QLabel(
+                f"{core.human_size(int(used or 0))} / "
+                f"{core.human_size(int(total))}"))
+            row.addStretch(1)
+            pct = QLabel(t(self.lang, "storage_percent_used",
+                           percent=percent))
+            pct.setObjectName("muted")
+            row.addWidget(pct)
+            box.addLayout(row)
+            bar = QProgressBar()
+            bar.setRange(0, 100)
+            bar.setValue(percent)
+            bar.setTextVisible(False)
+            box.addWidget(bar)
+        elif acc.id in self._about_cache:
+            unknown = QLabel(t(self.lang, "storage_unknown"))
+            unknown.setObjectName("muted")
+            box.addWidget(unknown)
+        foot = QHBoxLayout()
+        last = self._account_last_sync(acc)
+        sync_text = (t(self.lang, "card_last_sync",
+                       when=format_ts(last)) if last
+                     else t(self.lang, "card_never_synced"))
+        sync_label = QLabel(sync_text)
+        sync_label.setObjectName("muted")
+        sync_label.setWordWrap(True)
+        foot.addWidget(sync_label, 1)
+        mount_btn = QPushButton(t(self.lang, "btn_mount"))
+        mount_btn.setEnabled(not mounted)
+        mount_btn.clicked.connect(
+            lambda _=False, a=acc: self._mount_account(a))
+        open_btn = QPushButton(t(self.lang, "btn_open_folder"))
+        open_btn.setEnabled(mounted)
+        open_btn.clicked.connect(
+            lambda _=False, a=acc: self._open_account_folder(a))
+        foot.addWidget(mount_btn)
+        foot.addWidget(open_btn)
+        box.addLayout(foot)
+        error = self._account_errors.get(acc.id)
+        if error:
+            err = QLabel(t(self.lang, "state_error", detail=error))
+            err.setWordWrap(True)
+            box.addWidget(err)
+        return card
+
+    def _add_service_card(self) -> QWidget:
+        card = QFrame()
+        card.setObjectName("addCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(16, 18, 16, 18)
+        plus = QLabel("+")
+        plus.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        plus.setObjectName("heading")
+        box.addWidget(plus)
+        title = QLabel(t(self.lang, "add_service"))
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setObjectName("cardName")
+        box.addWidget(title)
+        hint = QLabel(t(self.lang, "add_service_hint"))
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        box.addWidget(hint)
+        return card
+
+    def _select_account(self, acc):
+        for i in range(self.accounts_list.count()):
+            item = self.accounts_list.item(i)
+            if item.data(Qt.ItemDataRole.UserRole) == acc.id:
+                self.accounts_list.setCurrentItem(item)
+                return
+
+    def _mount_account(self, acc):
+        self._select_account(acc)
+        self._mount_selected()
+
+    def _open_account_folder(self, acc):
+        self._select_account(acc)
+        self._open_selected_folder()
 
     def _build_files_tab(self) -> QWidget:
         """File browser for the mounted folder (items 16, 35, 37).
@@ -3825,9 +4205,9 @@ class MainWindow(QMainWindow):
     def _files_set_headers(self):
         self.files_tree.setHeaderLabels([
             t(self.lang, "files_col_name"),
+            t(self.lang, "files_col_state"),
             t(self.lang, "files_col_size"),
-            t(self.lang, "files_col_modified"),
-            t(self.lang, "files_col_state")])
+            t(self.lang, "files_col_modified")])
 
     def _files_show_message(self, text: str):
         self.files_tree.clear()
@@ -3881,6 +4261,12 @@ class MainWindow(QMainWindow):
                     key=lambda e: (not e.is_dir(), e.name.casefold()))
             except OSError:
                 return None
+            pins = []
+            if sync_mod is not None:
+                try:
+                    pins = sync_mod.PinStore(paths).pins(acc.id)
+                except Exception:
+                    pins = []
             for entry in entries[:1000]:
                 if entry.is_symlink():
                     continue
@@ -3898,8 +4284,12 @@ class MainWindow(QMainWindow):
                             expected_size=stat.st_size))
                     except Exception:
                         cached = False
+                pinned = any(entry_rel == pin or
+                             entry_rel.startswith(pin + "/")
+                             for pin in pins)
                 rows.append((entry.name, entry_rel, is_dir,
-                             stat.st_size, stat.st_mtime, cached))
+                             stat.st_size, stat.st_mtime, cached,
+                             pinned))
             return rows
 
         def done(rows):
@@ -3918,30 +4308,32 @@ class MainWindow(QMainWindow):
                 self._files_show_message(t(self.lang, "files_empty"))
             folder_icon = QIcon.fromTheme("folder")
             file_icon = QIcon.fromTheme("text-x-generic")
-            for name, entry_rel, is_dir, size, mtime, cached in rows:
-                if is_dir:
+            for row in rows:
+                name, entry_rel, is_dir, size, mtime, cached = row[:6]
+                pinned = row[6] if len(row) > 6 else False
+                if pinned:
+                    state = t(self.lang, "files_state_pinned")
+                elif is_dir:
                     state = t(self.lang, "files_state_folder")
-                    size_text = ""
                 elif cached:
-                    state = t(self.lang, "files_state_cached")
-                    size_text = core.human_size(size)
+                    state = t(self.lang, "files_state_synced")
                 else:
                     state = t(self.lang, "files_state_cloud")
-                    size_text = core.human_size(size)
+                size_text = "" if is_dir else core.human_size(size)
                 item = QTreeWidgetItem(
-                    [name, size_text, format_ts(mtime), state])
+                    [name, state, size_text, format_ts(mtime)])
                 item.setIcon(0, folder_icon if is_dir else file_icon)
                 item.setData(0, Qt.ItemDataRole.UserRole, entry_rel)
                 item.setData(0, Qt.ItemDataRole.UserRole + 1, is_dir)
                 item.setTextAlignment(
-                    1, Qt.AlignmentFlag.AlignRight
+                    2, Qt.AlignmentFlag.AlignRight
                     | Qt.AlignmentFlag.AlignVCenter)
                 self.files_tree.addTopLevelItem(item)
             self.files_tree.setSortingEnabled(True)
             header = self.files_tree.header()
             header.setSectionResizeMode(
                 0, QHeaderView.ResizeMode.Stretch)
-            for col, width in ((1, 100), (2, 160), (3, 200)):
+            for col, width in ((1, 220), (2, 110), (3, 170)):
                 header.setSectionResizeMode(
                     col, QHeaderView.ResizeMode.Fixed)
                 self.files_tree.setColumnWidth(col, width)
@@ -3985,8 +4377,7 @@ class MainWindow(QMainWindow):
             return
         if not hasattr(manager, "provider_thumbnails"):
             return
-        rels = [rel for _n, rel, is_dir, _s, _m, _c in rows
-                if not is_dir]
+        rels = [row[1] for row in rows if not row[2]]
         if not rels:
             return
         items = {}
@@ -4166,6 +4557,15 @@ class MainWindow(QMainWindow):
         self.tabs.setTabText(1, t(lang, "tab_files"))
         self.tabs.setTabText(2, t(lang, "tab_sync_folders"))
         self.tabs.setTabText(3, t(lang, "tab_activity"))
+        for row, key in enumerate(("tab_accounts", "tab_files",
+                                   "tab_sync_folders", "tab_activity")):
+            self.nav_list.item(row).setText(t(lang, key))
+        self.subtitle_label.setText(t(lang, "app_subtitle"))
+        self.accounts_heading.setText(t(lang, "accounts_heading"))
+        self.accounts_subheading.setText(
+            t(lang, "accounts_subheading"))
+        self.accounts_search.setPlaceholderText(
+            t(lang, "accounts_search"))
         self.files_intro.setText(t(lang, "files_intro"))
         self.files_account_label.setText(t(lang, "files_account"))
         self.files_sync_btn.setText(t(lang, "btn_sync_now"))
@@ -4839,7 +5239,6 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(t(self.lang, "accounts_empty"))
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.accounts_list.addItem(item)
-            return
         for acc in self._accounts:
             lines = [f"{acc.label} – {provider_label(self.lang, acc.provider)}",
                      f"{self._state_text(self._account_state(acc))} • "
@@ -4862,11 +5261,23 @@ class MainWindow(QMainWindow):
                 lines.append(t(self.lang, "state_error", detail=error))
             item = QListWidgetItem("\n".join(lines))
             item.setData(Qt.ItemDataRole.UserRole, acc.id)
+            item.setIcon(provider_qicon(acc.provider))
             self.accounts_list.addItem(item)
+            card = self._account_card(acc)
+            item.setSizeHint(card.sizeHint())
+            self.accounts_list.setItemWidget(item, card)
             if acc.id == selected:
                 self.accounts_list.setCurrentItem(item)
-        if self.accounts_list.currentItem() is None and self.accounts_list.count():
+        add_item = QListWidgetItem(t(self.lang, "add_service"))
+        add_item.setData(Qt.ItemDataRole.UserRole + 2, True)
+        self.accounts_list.addItem(add_item)
+        add_card = self._add_service_card()
+        add_item.setSizeHint(add_card.sizeHint())
+        self.accounts_list.setItemWidget(add_item, add_card)
+        if self.accounts_list.currentItem() is None and self._accounts:
             self.accounts_list.setCurrentRow(0)
+        if hasattr(self, "accounts_search"):
+            self._filter_account_cards(self.accounts_search.text())
 
     def _refresh_about_async(self):
         if self.account_manager is None or not self._accounts:

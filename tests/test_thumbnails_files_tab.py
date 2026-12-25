@@ -52,7 +52,7 @@ class TestFilesTab35And37(unittest.TestCase):
         for needle in ("QTreeWidget", "files_col_name",
                        "files_col_size", "files_col_modified",
                        "files_col_state", "files_state_cloud",
-                       "files_state_cached", "_files_activated",
+                       "files_state_synced", "files_state_pinned", "_files_activated",
                        "_files_filter", "_files_up", "_files_home",
                        "itemDoubleClicked"):
             self.assertIn(needle, APP_SRC)

@@ -45,5 +45,5 @@ class Sleep101Test(unittest.TestCase):
         self.assertIn("remote=remote:",out); self.assertIn("excludes=50",out)
         self.assertLess(len(out),120); self.assertNotIn("*.key",out)
     def test_version(self):
-        self.assertEqual(core.__version__,"1.0.2")
+        self.assertEqual(core.__version__,"1.1.0")
 if __name__=="__main__": unittest.main()
