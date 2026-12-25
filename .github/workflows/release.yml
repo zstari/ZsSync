@@ -78,7 +78,7 @@ jobs:
           rsvg-convert --version
 
       - name: Fetch pinned rclone (SHA256 verified) / Rögzített rclone letöltése (SHA256 ellenőrzéssel)
-        run: ./fetch-rclone.sh
+        run: bash ./fetch-rclone.sh
 
       - name: Generate PNG icons / PNG ikonok generálása
         run: python3 tools/make-icons.py --force
@@ -89,7 +89,7 @@ jobs:
       - name: Build the .deb package / A .deb csomag építése
         run: |
           set -eu
-          ./packaging/build_deb.sh
+          bash ./packaging/build_deb.sh
           deb="packaging/zssync_${VERSION}_amd64.deb"
           test -f "$deb"
           dpkg-deb --field "$deb" Package Version Architecture
