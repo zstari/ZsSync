@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.1.2).
+"""ZsSync PyQt6 interface (1.2.1).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -71,10 +71,10 @@ except Exception:  # pragma: no cover
 
 log = logging.getLogger("zssync")
 
-PROVIDER_IDS = ("drive", "onedrive", "mega", "box")
+PROVIDER_IDS = ("drive", "onedrive", "mega", "box", "nas")
 _PROVIDER_FALLBACK_LABELS = {
     "drive": "Google Drive", "onedrive": "OneDrive", "mega": "MEGA",
-    "box": "Box", "crypt": "Crypt",
+    "box": "Box", "crypt": "Crypt", "nas": "Own NAS",
 }
 
 # Fallback texts for the 0.5.0 keys (used only when core.tr() has no entry,
@@ -294,7 +294,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "sleep_remount_failed": "Ébredés után nem minden csatolást sikerült visszaállítani: {labels}. Újra megpróbálom, amikor a hálózat elérhető.",
         "set_nemo_preview_title": "Szolgáltatói előnézet Nemóban (46. tétel)",
         "set_custom_icon": "Szolgáltatói kis előnézeti kép beállítása ikonnak a csatolt mappában (custom-icon)",
-        "set_custom_icon_hint": "Csak a ZsSync csatolásaiban lévő képekre vonatkozik, a Fájlok fülön már lekért kis szolgáltatói előnézetből; teljes fájlt nem tölt le, és a helyi fájlok előnézetét nem érinti. Kikapcsoláskor a beállított ikon-metaadatokat eltávolítom.",
+        "set_custom_icon_hint": "Csak a ZsSync csatolásaiban lévő képekre vonatkozik: Google Drive, OneDrive és Box esetén a szolgáltató kis előnézetéből, MEGA és NAS esetén csak a már letöltött vagy kitűzött másolatból. Teljes fájlt nem tölt le, és a helyi fájlok előnézetét nem érinti. Kikapcsoláskor a beállított ikon-metaadatokat eltávolítom.",
         "set_thumbnailer": "Kísérleti saját thumbnailer bekapcsolása (alapból kikapcsolva)",
         "set_thumbnailer_hint": "Figyelem: a thumbnailer MIME-típusonként az egész rendszerre szól. A segéd a csatolásokon kívül a rendszer előnézet-készítőjére bízza a munkát, de ez Nemóban még nincs bizonyítva, és a felhőmappák előnézet-tiltása miatt ott esetleg nem is hívódik meg. Csak akkor kapcsold be, ha ezt érted; kikapcsoláskor a regisztrációt eltávolítom.",
         "set_thumbnailer_done": "A kísérleti thumbnailer beállítása kész. A Nemo újraindítása után derül ki, használja-e.",
@@ -309,7 +309,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "theme_dark": "Sötét",
         "set_hint_theme": "A ZsSync kinézete. Rendszer esetén a rendszer világos/sötét beállítását követi; mentéskor azonnal érvénybe lép.",
         "add_service": "Új szolgáltatás hozzáadása",
-        "add_service_hint": "Google Drive, OneDrive, MEGA, Box, titkosított mappa",
+        "add_service_hint": "Google Drive, OneDrive, MEGA, Box, saját NAS, titkosított mappa",
         "storage_percent_used": "{percent}% felhasználva",
         "card_last_sync": "Utolsó szinkron: {when}",
         "card_never_synced": "Még nem szinkronizált",
@@ -317,6 +317,50 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "card_not_mounted": "○ Nincs csatolva",
         "files_state_pinned": "📌 Rögzítve, offline elérhető",
         "files_state_synced": "✓ Szinkronizálva",
+
+        "nas_protocol": "NAS típusa:",
+        "nas_address": "Cím (pl. https://nas.local:5006/dav vagy nas.local):",
+        "nas_user": "Felhasználónév:",
+        "nas_password": "Jelszó:",
+        "nas_folder": "Mappa a NAS-on (opcionális, pl. Megosztott/ZsSync):",
+        "nas_hint": "A jelszó csak a ZsSync saját, csak általad olvasható beállításfájljába kerül, obfuszkált (elfedett, nem valódi titkosítású) formában, naplóba és parancssorba soha. WebDAV-nál a teljes címet add meg (https ajánlott); SMB/SFTP-nél a gép nevét vagy IP-címét, szükség esetén porttal (pl. nas.local:2222). SFTP-nél az első csatlakozáskor a szerver kulcsát rögzítem; későbbi kulcsváltozásnál a csatlakozást megtagadom. Ezt csak megbízható hálózaton tedd meg először.",
+        "btn_test_connection": "Kapcsolat tesztelése",
+        "nas_testing": "Kapcsolat tesztelése…",
+        "nas_test_ok": "A kapcsolat működik. Továbbléphetsz a mentéshez.",
+        "nas_test_failed": "A kapcsolat nem sikerült. Ellenőrizd a címet, a típust, a felhasználónevet és a jelszót, és hogy a NAS elérhető-e ezen a hálózaton.",
+        "err_nas_fields": "Töltsd ki a NAS címét, felhasználónevét és jelszavát, és ellenőrizd a cím formátumát. WebDAV-nál teljes http(s) cím kell, SMB/SFTP-nél gépnév vagy IP-cím (porttal is lehet). A mappa opcionális, de nem tartalmazhat „..” részt.",
+        "wizard_waiting_nas": "Csatlakozás a NAS-hoz a megadott adatokkal…",
+        "wizard_intro_nas": "Saját NAS csatlakoztatása WebDAV, SMB vagy SFTP protokollal.",
+        "help_search": "Keresés a súgóban…",
+        "help_no_results": "Nincs találat erre a keresésre.",
+        "help_sec_start_title": "Első lépések",
+        "help_sec_start_body": "A ZsSync a felhő- és NAS-mappáidat a fájlkezelő oldalsávjában jeleníti meg. A fájlok csak megnyitásra töltődnek le, magától semmi nem töltődik le. Fiókot a Fiókok nézetben, az „Új szolgáltatás hozzáadása” kártyával vagy a varázslóval adhatsz hozzá. Több fiókod is lehet, akár ugyanattól a szolgáltatótól.",
+        "help_sec_providers_title": "Csatlakozás szolgáltatónként",
+        "help_sec_providers_body": "Google Drive: saját OAuth-kliens ajánlott, mert a közös klienst a Google korlátozza. A varázsló lépésről lépésre végigvezet a Google Cloud Console-on; a Client ID és a titok csak ezen a gépen marad. Ha a Google figyelmeztet, hogy az alkalmazást nem ellenőrizte: Advanced → Continue → Allow, ez a saját alkalmazásod.\nOneDrive: bejelentkezés a böngészőben, a Microsoft oldalán; utána ellenőrizd a kiválasztott meghajtó nevét és e-mail címét.\nMEGA: e-mail cím és jelszó kell, kétlépcsős kóddal is működik. A jelszó obfuszkált formában, a kétlépcsős kód nyílt szövegként tárolódik a csak általad olvasható beállításfájlban, ezért azt kezeld jelszóként.\nBox: bejelentkezés a böngészőben, a Box saját oldalán; a jelszavadat a ZsSync soha nem látja.",
+        "help_sec_nas_title": "Saját NAS (WebDAV, SMB, SFTP)",
+        "help_sec_nas_body": "Válaszd a „Saját NAS” típust, majd a protokollt: WebDAV, SMB vagy SFTP. WebDAV-nál a teljes címet add meg (pl. https://nas.local:5006/dav), SMB/SFTP-nél a gép nevét vagy IP-címét, szükség esetén porttal. Opcionálisan megadhatod, melyik mappát csatoljam a NAS-ról. Mentés előtt a „Kapcsolat tesztelése” gombbal ellenőrizheted az adatokat; a teszt semmit nem ment el. A jelszó obfuszkált formában tárolódik a csak általad olvasható beállításfájlban, naplóba soha nem kerül. SFTP-nél az első csatlakozáskor rögzítem a szerver kulcsát, későbbi kulcsváltozásnál megtagadom a csatlakozást. A NAS-fiók ugyanúgy csatolható, kitűzhető és szinkronizálható, mint a többi; megosztási linket és kukát a ZsSync NAS-nál nem ad, azt a NAS felületén intézd. Tárhelyadatot csak akkor mutatok, ha a szerver közli.",
+        "help_sec_files_title": "Fájlok megnyitása, kitűzése, felszabadítása",
+        "help_sec_files_body": "Megnyitásra a fájl letöltődik a gyorsítótárba, és a módosításod feltöltődik. Jobb kattintással a fájlkezelőben, vagy a Fájlok nézetben kitűzheted („Mindig elérhető legyen”), így internet nélkül is elérhető marad, és a kitűzött másolat automatikusan frissül, ha a felhőben változik. A „Hely felszabadítása” a helyi másolatot törli, a felhőben vagy NAS-on lévő fájl megmarad. Fel nem töltött módosítást sosem törlök: ilyenkor a felszabadítást megtagadom, amíg a feltöltés meg nem történik. Állapotjelzések: zöld pipa = ezen a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizálás, piros = hiba vagy ütközés.",
+        "help_sec_share_title": "Megosztás és visszavonás",
+        "help_sec_share_body": "Google Drive, OneDrive és Box esetén kérhetsz megosztási linket: korlátozott (csak meghívottak), nyilvános megtekintő vagy nyilvános szerkesztő, illetve meghívhatsz valakit e-mailben megtekintésre vagy szerkesztésre. Alapértelmezés a korlátozott megosztás; nyilvános link csak külön választással készül, és küldés előtt mindig megerősítést kérek. Amit a szolgáltató nem enged, azt a párbeszédablak kimondja. A link visszavonása után a link nem működik, de akit e-mailben meghívtál, annak a hozzáférése megmaradhat; őket a szolgáltató webes felületén távolítsd el. MEGA, NAS és titkosított mappa esetén megosztási linket a ZsSync nem ad.",
+        "help_sec_crypt_title": "Titkosított mappa",
+        "help_sec_crypt_body": "A titkosított mappa tartalma feltöltés előtt titkosítódik: a szolgáltató csak titkosított fájlokat és neveket lát. A jelszót senki nem tudja visszaállítani; ha elfelejted, a fájlok végleg elérhetetlenné válnak, ezért írd fel biztonságos helyre. A só külön titok, nem a jelszó megerősítése. Új gépen ugyanazzal az alapfiókkal, mappanévvel és jelszóval (és sóval, ha volt) állítható helyre. A jelszó ezen a gépen obfuszkált formában tárolódik a csak általad olvasható beállításfájlban.",
+        "help_sec_sync_title": "Helyi szinkronmappa",
+        "help_sec_sync_body": "A Szinkronmappák nézetben egy helyi mappát kétirányban szinkronizálhatsz egy fiók mappájával. Az első szinkron előtt előnézetet mutatok, és csak jóváhagyás után indul el. Ütközéskor mindkét változat megmarad: az egyik lesz az eredeti, a másik ütközésmásolat. Törléskor biztonsági másolat készül, semmi nem vész el csendben. A kizárási mintákkal megadhatod, mi ne szinkronizálódjon; a titkos fájlok (pl. .env, *.key) kizárása kötelező és nem kapcsolható ki.",
+        "help_sec_space_title": "Helykorlát és gyorsítótár",
+        "help_sec_space_body": "A Beállításokban megadhatod, legfeljebb mennyi helyet használhat a gyorsítótár ezen a gépen; a korlát a fiókok között megoszlik. A kitűzött másolatok külön számítanak. Böngészéskor és előnézetkor nem töltök le teljes fájlt: a bélyegkép szolgáltatói kis előnézetből készül, ahol elérhető. Ha a gyorsítótár megtelik, a legrégebbi, már feltöltött fájlok szabadulnak fel; fel nem töltött módosítást nem törlök.",
+        "help_sec_settings_title": "Téma és beállítások",
+        "help_sec_settings_body": "A Beállításokban választhatsz témát: Rendszer, Világos vagy Sötét; mentéskor azonnal érvénybe lép, újraindítás nélkül. Itt állíthatod a nyelvet, a helykorlátot, az értesítéseket, az automatikus csatolást és szinkront, a kizárási mintákat és a bélyegkép-beállításokat is.",
+        "help_sec_update_title": "Frissítés",
+        "help_sec_update_body": "Ha új kiadás érhető el, jelzem, és választhatsz: Telepítés vagy Most nem. Telepítéskor a csomagot a rögzített GitHub-kiadásból töltöm le, ellenőrzöm a méretét, az ellenőrzőösszegét és a csomag adatait, leállítom a csatolásokat, majd a rendszer jelszókérésével telepítem, és a program újraindul. Csendes rendszerfrissítés soha nem történik, és a jelszót nem kerülöm meg. Kézzel is kereshetsz frissítést a Névjegyben és a Beállításokban.",
+        "help_sec_sleep_title": "Alvás és ébredés",
+        "help_sec_sleep_body": "Alvás előtt a csatolásokat rendezetten leállítom, hogy a gép ne akadjon meg és ne merüljön; a fel nem töltött módosítás a gyorsítótárban biztonságban megmarad. Ébredés után a csatolásokat újra felcsatolom, szükség esetén több próbálkozással, amíg a hálózat elérhetővé válik. Ha valami nem sikerül, jelzem, és a Tevékenység nézetben, illetve a naplóban utánanézhetsz.",
+        "help_sec_thumbs_title": "Bélyegképek és előnézet",
+        "help_sec_thumbs_body": "Böngészéskor nem töltök le teljes fájlt előnézethez. Google Drive, OneDrive és Box esetén a szolgáltató kis előnézeti képét használom a Fájlok nézetben és ikonnak a csatolt mappában; ez a Beállításokban kapcsolható. MEGA és NAS esetén a szolgáltató nem ad előnézetet, ezért ott csak a már letöltött vagy kitűzött fájlok kapnak bélyegképet, a csak felhőben lévők általános ikont mutatnak. A felhőmappákban az előnézet alapból tiltott, hogy a fájlkezelő se töltsön le teljes fájlokat. A kísérleti saját thumbnailer alapból kikapcsolt; csak képfájlokra, idő- és méretkorláttal dolgozik.",
+        "help_sec_trouble_title": "Hibaelhárítás",
+        "help_sec_trouble_body": "Csatlakozási hiba: ellenőrizd az internet- vagy hálózati kapcsolatot, a bejelentkezési adatokat, NAS-nál a címet, protokollt és portot. Google Drive-nál a közös kliens korlátozása okozhat hibát; saját OAuth-klienssel ez elkerülhető.\nElakadt csatolás: a Fiókok nézetben állítsd le, majd csatold újra. Ha a program régi példánya vagy duplikált csatolás fut, induláskor felajánlom a leállításukat.\nNapló helye: ~/.local/share/zssync/logs/zssync.log, fiókonként külön rclone-napló is készül ugyanott. A napló titkokat nem tartalmaz.\nHa egy fájl nem töltődik fel, nézd meg a Tevékenység nézetet és a szabad helyet a gépen és a tárhelyen.",
+        "help_sec_safety_title": "Biztonság és adatvédelem",
+        "help_sec_safety_body": "Nincs telemetria: az adataid csak ahhoz a szolgáltatóhoz vagy NAS-hoz mennek, amelyet csatlakoztattál, a frissítéskeresés pedig a GitHubhoz. A bejelentkezési adatok a csak általad olvasható beállításfájlban tárolódnak; a jelszavak obfuszkált (elfedett, nem valódi titkosítású) formában, ezért a beállításfájlt kezeld titokként. A telepítő soha nem indít rendszerfrissítést.",
         "about_license": "A ZsSync saját kódja MIT licencű. A felület PyQt6-ot használ (GPLv3, rendszerszintű függőség, nem része a csomagnak); a PyQt6-tal együtt terjesztett változatra a GPLv3 feltételei vonatkoznak. A becsomagolt rclone MIT licencű. Részletek a LICENSE fájlban.",
     },
     "en": {
@@ -353,7 +397,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "sleep_remount_failed": "Not every mount could be restored after wake: {labels}. I will retry when the network is available.",
         "set_nemo_preview_title": "Provider previews in Nemo (item 46)",
         "set_custom_icon": "Set the provider's small preview as the icon in the mounted folder (custom-icon)",
-        "set_custom_icon_hint": "Applies only to pictures inside ZsSync mounts, using the small provider preview already fetched in the Files tab; it downloads no whole file and does not touch local-file previews. Turning it off removes the icon metadata I set.",
+        "set_custom_icon_hint": "Applies only to pictures inside ZsSync mounts: the provider small preview for Google Drive, OneDrive and Box, and only an already downloaded or pinned copy for MEGA and NAS. It downloads no whole file and does not touch local-file previews. Turning it off removes the icon metadata I set.",
         "set_thumbnailer": "Enable the experimental own thumbnailer (off by default)",
         "set_thumbnailer_hint": "Warning: a thumbnailer applies system-wide per MIME type. The helper delegates outside mounts to the system preview maker, but this is not yet proven in Nemo, and the cloud folders' thumbnail opt-out may mean it is never called there. Enable it only if you understand this; turning it off removes the registration.",
         "set_thumbnailer_done": "Experimental thumbnailer setting done. Restart Nemo to see whether it uses it.",
@@ -368,7 +412,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "theme_dark": "Dark",
         "set_hint_theme": "How ZsSync looks. System follows the system light/dark setting; applies immediately on save.",
         "add_service": "Add a new service",
-        "add_service_hint": "Google Drive, OneDrive, MEGA, Box, encrypted folder",
+        "add_service_hint": "Google Drive, OneDrive, MEGA, Box, own NAS, encrypted folder",
         "storage_percent_used": "{percent}% used",
         "card_last_sync": "Last sync: {when}",
         "card_never_synced": "Never synced yet",
@@ -376,6 +420,50 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "card_not_mounted": "○ Not mounted",
         "files_state_pinned": "📌 Pinned, available offline",
         "files_state_synced": "✓ Synced",
+
+        "nas_protocol": "NAS type:",
+        "nas_address": "Address (e.g. https://nas.local:5006/dav or nas.local):",
+        "nas_user": "User name:",
+        "nas_password": "Password:",
+        "nas_folder": "Folder on the NAS (optional, e.g. Shared/ZsSync):",
+        "nas_hint": "The password goes only into ZsSync's own owner-only config file, in obscured form (hidden, not real encryption), never into a log or the command line. For WebDAV enter the full address (https recommended); for SMB/SFTP the host name or IP address, with a port if needed (e.g. nas.local:2222). For SFTP I pin the server key on first connection and refuse later key changes; do the first connection on a trusted network.",
+        "btn_test_connection": "Test connection",
+        "nas_testing": "Testing the connection…",
+        "nas_test_ok": "The connection works. You can continue to save.",
+        "nas_test_failed": "The connection failed. Check the address, type, user name and password, and that the NAS is reachable on this network.",
+        "err_nas_fields": "Fill in the NAS address, user name and password, and check the address format. WebDAV needs a full http(s) address; SMB/SFTP a host name or IP address (a port is allowed). The folder is optional but must not contain a “..” part.",
+        "wizard_waiting_nas": "Connecting to the NAS with the details you gave…",
+        "wizard_intro_nas": "Connect your own NAS over WebDAV, SMB or SFTP.",
+        "help_search": "Search the help…",
+        "help_no_results": "No results for this search.",
+        "help_sec_start_title": "Getting started",
+        "help_sec_start_body": "ZsSync shows your cloud and NAS folders in the file manager sidebar. Files download only when opened; nothing downloads on its own. Add an account in the Accounts view with the “Add a new service” card or the wizard. You can have several accounts, even with the same provider.",
+        "help_sec_providers_title": "Connecting each provider",
+        "help_sec_providers_body": "Google Drive: your own OAuth client is recommended because Google limits the shared client. The wizard walks you through Google Cloud Console step by step; the Client ID and secret stay on this computer. If Google warns the app is unverified: Advanced → Continue → Allow; it is your own app.\nOneDrive: sign in in the browser on Microsoft's page, then check the selected drive name and e-mail.\nMEGA: e-mail and password, two-factor code supported. The password is stored obscured and the two-factor code as plain text in the owner-only config file, so treat that file like a password.\nBox: sign in in the browser on Box's own page; ZsSync never sees your password.",
+        "help_sec_nas_title": "Own NAS (WebDAV, SMB, SFTP)",
+        "help_sec_nas_body": "Choose “Own NAS”, then the protocol: WebDAV, SMB or SFTP. For WebDAV enter the full address (e.g. https://nas.local:5006/dav); for SMB/SFTP the host name or IP address, with a port if needed. Optionally pick which folder on the NAS to mount. Before saving, “Test connection” checks the details without saving anything. The password is stored obscured in the owner-only config file and never reaches a log. For SFTP the server key is pinned on first connection and later key changes are refused. A NAS account mounts, pins and syncs like the others; ZsSync gives no sharing link or trash for NAS, use the NAS interface for those. Storage figures are shown only if the server reports them.",
+        "help_sec_files_title": "Opening, pinning and freeing files",
+        "help_sec_files_body": "Opening a file downloads it into the cache, and your changes upload back. Right-click in the file manager, or use the Files view, to pin it (“Always keep on this device”) so it stays available offline; pinned copies refresh automatically when the cloud copy changes. “Free up space” deletes the local copy; the file in the cloud or on the NAS stays. An un-uploaded change is never deleted: freeing is refused until the upload happens. Status emblems: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error or conflict.",
+        "help_sec_share_title": "Sharing and revoking",
+        "help_sec_share_body": "For Google Drive, OneDrive and Box you can get a sharing link: restricted (invited people only), public view or public edit, or invite someone by e-mail to view or edit. Restricted is the default; a public link is created only if you choose it, and I always ask for confirmation before sending. Whatever the provider does not allow is stated in the dialog. After revoking, the link stops working, but people invited by e-mail may keep access; remove them on the provider's website. ZsSync gives no sharing link for MEGA, NAS or the encrypted folder.",
+        "help_sec_crypt_title": "Encrypted folder",
+        "help_sec_crypt_body": "The encrypted folder's contents are encrypted before upload: the provider sees only encrypted files and names. Nobody can recover the password; if you forget it, the files become permanently inaccessible, so write it down somewhere safe. The salt is a separate secret, not a password confirmation. On a new computer, reconnect with the same base account, folder name and password (and salt, if there was one). On this computer the password is stored obscured in the owner-only config file.",
+        "help_sec_sync_title": "Local sync folder",
+        "help_sec_sync_body": "In the Sync folders view you can sync a local folder both ways with an account folder. Before the first sync I show a preview and start only after your approval. On conflict both versions are kept: one becomes the original, the other a conflict copy. Deletions are backed up; nothing is silently lost. Exclusion patterns say what not to sync; excluding secret files (e.g. .env, *.key) is mandatory and cannot be turned off.",
+        "help_sec_space_title": "Space limit and cache",
+        "help_sec_space_body": "In Settings you can cap how much space the cache may use on this computer; the limit is shared between accounts. Pinned copies count separately. Browsing and previews never download a whole file: thumbnails come from the provider's small preview where available. When the cache fills, the oldest already-uploaded files are freed; an un-uploaded change is never deleted.",
+        "help_sec_settings_title": "Theme and settings",
+        "help_sec_settings_body": "In Settings you can choose the theme: System, Light or Dark; it applies immediately on save, without a restart. Language, space limit, notifications, automatic mounting and sync, exclusion patterns and thumbnail settings live there too.",
+        "help_sec_update_title": "Updates",
+        "help_sec_update_body": "When a new release is available I tell you, and you choose: Install or Not now. Installing downloads the package from the pinned GitHub release, checks its size, checksum and package data, stops the mounts, installs with the system password prompt, and restarts the program. There is never a silent system update, and the password is never bypassed. You can also check manually in About and Settings.",
+        "help_sec_sleep_title": "Sleep and wake",
+        "help_sec_sleep_body": "Before sleep I stop the mounts in an orderly way so the computer does not hang or drain; un-uploaded changes stay safe in the cache. After wake I remount them, retrying as needed until the network is back. If something fails I tell you, and the Activity view and the log have the details.",
+        "help_sec_thumbs_title": "Thumbnails and previews",
+        "help_sec_thumbs_body": "Browsing never downloads a whole file for a preview. For Google Drive, OneDrive and Box I use the provider small preview image in the Files view and as the icon in the mounted folder; this can be switched in Settings. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail and cloud-only files keep the generic icon. In cloud folders previews are off by default so the file manager does not download whole files either. The experimental own thumbnailer is off by default and works only on image files, with time and size limits.",
+        "help_sec_trouble_title": "Troubleshooting",
+        "help_sec_trouble_body": "Connection error: check the internet or network connection and the sign-in details; for NAS also the address, protocol and port. With Google Drive the shared-client limit can cause failures; your own OAuth client avoids that.\nStuck mount: stop it in the Accounts view, then mount again. If an old instance or duplicate mount is running, I offer to stop it at startup.\nLog location: ~/.local/share/zssync/logs/zssync.log, with a separate rclone log per account in the same place. The log contains no secrets.\nIf a file does not upload, check the Activity view and the free space on this computer and in the storage.",
+        "help_sec_safety_title": "Safety and privacy",
+        "help_sec_safety_body": "No telemetry: your data goes only to the provider or NAS you connected, and the update check to GitHub. Sign-in data is stored in the owner-only config file; passwords in obscured form (hidden, not real encryption), so treat the config file as a secret. The installer never runs a system update.",
         "about_license": "ZsSync's own code is MIT-licensed. The interface uses PyQt6 (GPLv3, a system dependency, not part of the package); a version distributed together with PyQt6 is subject to the GPLv3 terms. The bundled rclone is MIT-licensed. See the LICENSE file.",
     },
 }
@@ -717,6 +805,8 @@ def build_stylesheet(dark: bool) -> str:
     QFrame#sidebar {{ background: {panel}; border: none;
         border-right: 1px solid {border}; }}
     QFrame#card {{ background: {card}; border: 1px solid {border};
+        border-radius: 14px; }}
+    QFrame#helpCard {{ background: {card}; border: 1px solid {border};
         border-radius: 14px; }}
     QFrame#addCard {{ background: {panel};
         border: 2px dashed {border}; border-radius: 14px; }}
@@ -1473,6 +1563,124 @@ def custom_icon_state_file(paths) -> Path:
     return Path(paths.data_dir) / "custom-icons.json"
 
 
+def _custom_icon_digest(account, rel, size, mtime) -> str:
+    return hashlib.sha256(
+        f"{account.id}\0{rel}\0{size}\0{mtime}".encode()
+    ).hexdigest()[:32]
+
+
+# Item 65: a file whose preview fetch failed (no provider
+# thumbnail, stale token, network) used to stay at the head of
+# the prefetch queue and block every later file forever -- "a
+# few files good, most not". Failed attempts are remembered and
+# retried after a backoff instead of every round.
+THUMBNAIL_RETRY_SECONDS = 3600.0
+
+
+def thumbnail_attempts_file(paths) -> Path:
+    return Path(paths.data_dir) / "thumbnail-attempts.json"
+
+
+def _load_json_dict(path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def record_thumbnail_attempts(paths, account, rows, thumbs,
+                              *, now=None) -> None:
+    """Remember failed preview fetches; clear successes (item 65)."""
+    now = time.time() if now is None else now
+    attempts = _load_json_dict(thumbnail_attempts_file(paths))
+    mount = account_mount_path(account)
+    changed = False
+    for row in rows:
+        target = str(mount / row[1])
+        if row[1] in (thumbs or {}):
+            if attempts.pop(target, None) is not None:
+                changed = True
+        else:
+            attempts[target] = now
+            changed = True
+    # Prune ancient entries so the file cannot grow forever.
+    cutoff = now - 7 * 24 * 3600
+    pruned = {k: v for k, v in attempts.items()
+              if isinstance(v, (int, float)) and v >= cutoff}
+    if pruned != attempts:
+        attempts, changed = pruned, True
+    if changed:
+        _write_private_file(thumbnail_attempts_file(paths),
+                            json.dumps(attempts, indent=1) + "\n")
+
+
+def custom_icon_bytes(paths, account, rel) -> bytes | None:
+    """Already-applied preview bytes for the Files view, if any."""
+    state = _load_json_dict(custom_icon_state_file(paths))
+    icon = state.get(str(account_mount_path(account) / rel))
+    if not icon:
+        return None
+    try:
+        path = Path(icon)
+        if path.is_symlink() or not path.is_file() \
+                or path.stat().st_size > 300_000:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return data if _image_suffix(data) else None
+
+
+def local_preview_bytes(paths, account, row) -> bytes | None:
+    """Thumbnail from an already-downloaded copy only (item 65).
+
+    MEGA/NAS/crypt have no provider preview, so cloud-only files
+    keep the generic icon honestly. A complete VFS-cache copy or
+    a pinned copy is already on this computer: scaling it down
+    locally downloads nothing and grows no cache. Partial cache
+    files are never used (size must match the cloud size).
+    """
+    if sync_mod is None:
+        return None
+    rel, size = row[1], row[3]
+    candidates = []
+    try:
+        pinned = sync_mod.pinned_local_path(paths, account, rel)
+        candidates.append(pinned)
+    except Exception:
+        pass
+    try:
+        if sync_mod.is_cached(paths, account, rel,
+                              expected_size=size):
+            candidates.append(
+                sync_mod.cache_file_for(paths, account, rel))
+    except Exception:
+        pass
+    for candidate in candidates:
+        try:
+            if candidate.is_symlink() or not candidate.is_file():
+                continue
+            if size and candidate.stat().st_size != int(size):
+                continue
+        except (OSError, TypeError, ValueError):
+            continue
+        pixmap = QPixmap(str(candidate))
+        if pixmap.isNull():
+            continue
+        scaled = pixmap.scaled(
+            128, 128, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation)
+        from PyQt6.QtCore import QBuffer, QIODevice
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if scaled.save(buffer, "PNG"):
+            data = bytes(buffer.data())
+            if 0 < len(data) <= 300_000:
+                return data
+    return None
+
+
 def apply_custom_icons(paths, account, rows, thumbs, *,
                        runner=None, which=None) -> int:
     """Persist provider previews and set metadata::custom-icon.
@@ -1509,9 +1717,7 @@ def apply_custom_icons(paths, account, rows, thumbs, *,
         if suffix is None:
             continue
         size, mtime = meta.get(rel, (0, 0))
-        digest = hashlib.sha256(
-            f"{account.id}\0{rel}\0{size}\0{mtime}".encode()
-        ).hexdigest()[:32]
+        digest = _custom_icon_digest(account, rel, size, mtime)
         icon = icon_dir / f"{digest}{suffix}"
         target = mount / rel
         if state.get(str(target)) == str(icon) and icon.is_file():
@@ -1538,6 +1744,84 @@ def apply_custom_icons(paths, account, rows, thumbs, *,
     return applied
 
 
+def missing_custom_icon_rows(paths, account, rows, *, now=None) -> list:
+    """Rows whose provider preview icon is not set yet (items 64/65).
+
+    The custom-icon state file is the record: a file already
+    applied for its current size/mtime (icon file still present)
+    is never fetched again, so the background prefetch costs
+    nothing once a folder is done. A changed file is fetched
+    again. Files whose fetch failed recently wait out the
+    backoff instead of blocking the queue head (item 65).
+    """
+    now = time.time() if now is None else now
+    state = _load_json_dict(custom_icon_state_file(paths))
+    attempts = _load_json_dict(thumbnail_attempts_file(paths))
+    mount = account_mount_path(account)
+    missing = []
+    for row in rows:
+        rel = row[1]
+        target = str(mount / rel)
+        icon = state.get(target)
+        if icon and Path(icon).is_file() and Path(icon).stem == \
+                _custom_icon_digest(account, rel, row[3], row[4]):
+            continue
+        last = attempts.get(target)
+        if isinstance(last, (int, float)) \
+                and now - last < THUMBNAIL_RETRY_SECONDS:
+            continue
+        missing.append(row)
+    return missing
+
+
+def scan_mount_image_rows(account, *, max_entries: int = 3000,
+                          max_depth: int = 6,
+                          max_rows: int = 300) -> list:
+    """Image files under the mount, metadata only (item 64).
+
+    Breadth-first scandir like the emblem walk; reads no file
+    contents, so it cannot trigger a download. Rows match the
+    Files-tab shape apply_custom_icons expects.
+    """
+    exts = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
+    root = account_mount_path(account)
+    rows = []
+    if not root.is_dir() or root.is_symlink():
+        return rows
+    queue = [(root, 1)]
+    seen = 0
+    while queue and seen < max_entries and len(rows) < max_rows:
+        directory, depth = queue.pop(0)
+        try:
+            entries = sorted(os.scandir(directory),
+                             key=lambda e: e.name)
+        except OSError:
+            continue
+        subdirs = []
+        for entry in entries:
+            if seen >= max_entries:
+                break
+            if entry.is_symlink():
+                continue
+            seen += 1
+            path = Path(entry.path)
+            try:
+                rel = path.relative_to(root).as_posix()
+                is_dir = entry.is_dir(follow_symlinks=False)
+                stat = entry.stat(follow_symlinks=False)
+            except (ValueError, OSError):
+                continue
+            if is_dir:
+                if depth < max_depth:
+                    subdirs.append((path, depth + 1))
+            elif path.suffix.lower() in exts \
+                    and len(rows) < max_rows:
+                rows.append((entry.name, rel, False,
+                             stat.st_size, stat.st_mtime))
+        queue.extend(subdirs)
+    return rows
+
+
 def remove_custom_icons(paths, *, runner=None, which=None) -> int:
     """Remove exactly the custom-icon metadata we set (toggle off)."""
     which = which or shutil.which
@@ -1562,6 +1846,7 @@ def remove_custom_icons(paths, *, runner=None, which=None) -> int:
             except (OSError, subprocess.TimeoutExpired):
                 pass
     _write_private_file(custom_icon_state_file(paths), "{}\n")
+    _write_private_file(thumbnail_attempts_file(paths), "{}\n")
     return removed
 
 
@@ -1701,7 +1986,7 @@ def main(argv):
     if acc is None:
         return 0 if delegate(inp, out, size,
                              config.get("registration") or "") else 1
-    if acc.get("provider") not in ("drive", "onedrive"):
+    if acc.get("provider") not in ("drive", "onedrive", "box"):
         return 1  # no provider thumbnail: generic icon, no download
     try:
         sys.path.insert(0, str(config["app_dir"]))
@@ -2428,11 +2713,35 @@ def bundled_rclone_version() -> str:
     return "v1.76.1"
 
 
-class HelpDialog(QDialog):
-    """Plain-language help: main features + recovery (item 26).
+#: Help sections (1.2.0): (title key, body key), in reading order.
+#: Every text lives in _APP_TEXT in both languages; only real
+#: features are described.
+HELP_SECTIONS = (
+    ("help_sec_start_title", "help_sec_start_body"),
+    ("help_sec_providers_title", "help_sec_providers_body"),
+    ("help_sec_nas_title", "help_sec_nas_body"),
+    ("help_sec_files_title", "help_sec_files_body"),
+    ("help_sec_share_title", "help_sec_share_body"),
+    ("help_sec_crypt_title", "help_sec_crypt_body"),
+    ("help_sec_sync_title", "help_sec_sync_body"),
+    ("help_sec_space_title", "help_sec_space_body"),
+    ("help_sec_settings_title", "help_sec_settings_body"),
+    ("help_sec_update_title", "help_sec_update_body"),
+    ("help_sec_sleep_title", "help_sec_sleep_body"),
+    ("help_sec_thumbs_title", "help_sec_thumbs_body"),
+    ("help_sec_trouble_title", "help_sec_trouble_body"),
+    ("help_sec_safety_title", "help_sec_safety_body"),
+)
 
-    With ``guide_only`` it shows just the Google OAuth client guide
-    (item 28), opened from the wizard's Google page.
+
+class HelpDialog(QDialog):
+    """Premium, searchable, sectioned help (1.2.0).
+
+    Sections are cards in a scroll area (no horizontal scrolling,
+    wraps at 1.2 text scale, follows the app theme); the search
+    field filters sections by title and body. With ``guide_only``
+    it shows just the Google OAuth client guide, opened from the
+    wizard's Google page.
     """
 
     def __init__(self, window, guide_only: bool = False):
@@ -2441,15 +2750,83 @@ class HelpDialog(QDialog):
         self.setWindowTitle(t(
             self.lang,
             "oauth_guide_title" if guide_only else "help_title"))
-        self.setMinimumSize(680, 560)
-        fit_window(self, 840, 760, window)
+        self.setMinimumSize(560, 480)
+        fit_window(self, 880, 780, window)
         layout = QVBoxLayout(self)
-        text = t(self.lang, "oauth_guide_body") if guide_only else (
-            t(self.lang, "help_body") + "\n\n"
-            + t(self.lang, "oauth_guide_body"))
-        body = QPlainTextEdit(text)
-        body.setReadOnly(True)
-        layout.addWidget(body, 1)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+        if guide_only:
+            body = QPlainTextEdit(t(self.lang, "oauth_guide_body"))
+            body.setReadOnly(True)
+            layout.addWidget(body, 1)
+            self.section_cards = []
+        else:
+            self.search = QLineEdit()
+            self.search.setPlaceholderText(t(self.lang, "help_search"))
+            self.search.setClearButtonEnabled(True)
+            self.search.textChanged.connect(self._filter_sections)
+            layout.addWidget(self.search)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            inner = QWidget()
+            inner_layout = QVBoxLayout(inner)
+            inner_layout.setContentsMargins(2, 2, 2, 2)
+            inner_layout.setSpacing(12)
+            self.section_cards = []
+            for title_key, body_key in HELP_SECTIONS:
+                card = QFrame()
+                card.setObjectName("helpCard")
+                card_layout = QVBoxLayout(card)
+                card_layout.setContentsMargins(16, 14, 16, 14)
+                card_layout.setSpacing(8)
+                title = QLabel(t(self.lang, title_key))
+                title.setWordWrap(True)
+                font = title.font()
+                font.setPointSizeF(font.pointSizeF() * 1.15)
+                font.setBold(True)
+                title.setFont(font)
+                card_layout.addWidget(title)
+                body_label = QLabel(t(self.lang, body_key))
+                body_label.setWordWrap(True)
+                body_label.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse)
+                card_layout.addWidget(body_label)
+                inner_layout.addWidget(card)
+                self.section_cards.append(
+                    (card, t(self.lang, title_key),
+                     t(self.lang, body_key)))
+            # The Google OAuth walkthrough stays reachable from help.
+            guide_card = QFrame()
+            guide_card.setObjectName("helpCard")
+            guide_layout = QVBoxLayout(guide_card)
+            guide_layout.setContentsMargins(16, 14, 16, 14)
+            guide_layout.setSpacing(8)
+            guide_title = QLabel(t(self.lang, "oauth_guide_title"))
+            guide_title.setWordWrap(True)
+            font = guide_title.font()
+            font.setPointSizeF(font.pointSizeF() * 1.15)
+            font.setBold(True)
+            guide_title.setFont(font)
+            guide_layout.addWidget(guide_title)
+            guide_body = QLabel(t(self.lang, "oauth_guide_body"))
+            guide_body.setWordWrap(True)
+            guide_body.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse)
+            guide_layout.addWidget(guide_body)
+            inner_layout.addWidget(guide_card)
+            self.section_cards.append(
+                (guide_card, t(self.lang, "oauth_guide_title"),
+                 t(self.lang, "oauth_guide_body")))
+            self.no_results = QLabel(t(self.lang, "help_no_results"))
+            self.no_results.setWordWrap(True)
+            self.no_results.setVisible(False)
+            inner_layout.addWidget(self.no_results)
+            inner_layout.addStretch(1)
+            scroll.setWidget(inner)
+            layout.addWidget(scroll, 1)
         row = QHBoxLayout()
         close = QPushButton(t(self.lang, "btn_close")
                             if t(self.lang, "btn_close") != "btn_close"
@@ -2458,6 +2835,16 @@ class HelpDialog(QDialog):
         row.addStretch(1)
         row.addWidget(close)
         layout.addLayout(row)
+
+    def _filter_sections(self, text: str):
+        needle = str(text or "").strip().casefold()
+        visible = 0
+        for card, title, body in self.section_cards:
+            show = (not needle or needle in title.casefold()
+                    or needle in body.casefold())
+            card.setVisible(show)
+            visible += 1 if show else 0
+        self.no_results.setVisible(visible == 0)
 
 
 class AboutDialog(QDialog):
@@ -3102,6 +3489,40 @@ class ConnectWizard(QWizard):
         mega_hint.setWordWrap(True)
         mega_layout.addWidget(mega_hint)
         layout.addWidget(self.mega_group)
+
+        self.nas_group = QGroupBox(provider_label(self.lang, "nas"))
+        nas_layout = QVBoxLayout(self.nas_group)
+        nas_intro = QLabel(t(self.lang, "wizard_intro_nas"))
+        nas_intro.setWordWrap(True)
+        nas_layout.addWidget(nas_intro)
+        nas_form = QFormLayout()
+        self.nas_protocol = QComboBox()
+        for protocol, label in (("webdav", "WebDAV"), ("smb", "SMB"),
+                                ("sftp", "SFTP")):
+            self.nas_protocol.addItem(label, protocol)
+        self.nas_address = QLineEdit()
+        self.nas_user = QLineEdit()
+        self.nas_password = QLineEdit()
+        self.nas_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.nas_folder = QLineEdit()
+        nas_form.addRow(t(self.lang, "nas_protocol"), self.nas_protocol)
+        nas_form.addRow(t(self.lang, "nas_address"), self.nas_address)
+        nas_form.addRow(t(self.lang, "nas_user"), self.nas_user)
+        nas_form.addRow(t(self.lang, "nas_password"), self.nas_password)
+        nas_form.addRow(t(self.lang, "nas_folder"), self.nas_folder)
+        nas_layout.addLayout(nas_form)
+        nas_hint = QLabel(t(self.lang, "nas_hint"))
+        nas_hint.setWordWrap(True)
+        nas_layout.addWidget(nas_hint)
+        self.nas_test_btn = QPushButton(
+            t(self.lang, "btn_test_connection"))
+        self.nas_test_btn.clicked.connect(self._test_nas_connection)
+        nas_layout.addWidget(self.nas_test_btn)
+        self.nas_test_status = QLabel()
+        self.nas_test_status.setWordWrap(True)
+        nas_layout.addWidget(self.nas_test_status)
+        self._nas_test_worker = None
+        layout.addWidget(self.nas_group)
         layout.addStretch(1)
         return page
 
@@ -3174,9 +3595,11 @@ class ConnectWizard(QWizard):
     def _refresh_credentials_page(self):
         provider = self.selected_provider()
         is_mega = provider == "mega"
+        is_nas = provider == "nas"
         self.mega_group.setVisible(is_mega)
-        self.oauth_group.setVisible(not is_mega)
-        if not is_mega:
+        self.nas_group.setVisible(is_nas)
+        self.oauth_group.setVisible(not is_mega and not is_nas)
+        if not is_mega and not is_nas:
             self.oauth_group.setTitle(provider_label(self.lang, provider))
             self.oauth_intro.setText(
                 t(self.lang, f"wizard_intro_{provider}"))
@@ -3198,6 +3621,11 @@ class ConnectWizard(QWizard):
                     QMessageBox.warning(self, t(self.lang, "err_title"),
                                         t(self.lang, "mega_hint"))
                     return False
+            elif self.selected_provider() == "nas":
+                if not self._nas_fields_valid():
+                    QMessageBox.warning(self, t(self.lang, "err_title"),
+                                        t(self.lang, "err_nas_fields"))
+                    return False
             elif self.selected_provider() == "drive":
                 # Item 49: format check with an understandable
                 # message; empty pair stays allowed (shared client).
@@ -3213,6 +3641,61 @@ class ConnectWizard(QWizard):
                                     t(self.lang, "err_client_pair"))
                 return False
         return True
+
+    def _nas_fields(self) -> dict:
+        return dict(
+            nas_protocol=str(self.nas_protocol.currentData() or "webdav"),
+            nas_address=self.nas_address.text().strip(),
+            nas_path=self.nas_folder.text().strip(),
+            user=self.nas_user.text().strip(),
+            password=self.nas_password.text())
+
+    def _nas_fields_valid(self) -> bool:
+        fields = self._nas_fields()
+        if not fields["nas_address"] or not fields["user"] \
+                or not fields["password"]:
+            return False
+        if accounts_mod is None:
+            return True
+        try:
+            accounts_mod.normalize_nas_address(
+                fields["nas_protocol"], fields["nas_address"])
+            accounts_mod._check_nas_path(fields["nas_path"])
+        except ValueError:
+            return False
+        return True
+
+    def _test_nas_connection(self):
+        """Connection test before saving; nothing is stored."""
+        if self._nas_test_worker is not None \
+                and self._nas_test_worker.isRunning():
+            return
+        if not self._nas_fields_valid():
+            self.nas_test_status.setText(t(self.lang, "err_nas_fields"))
+            return
+        if self.account_manager is None:
+            self.nas_test_status.setText(t(self.lang, "err_generic"))
+            return
+        self.nas_test_btn.setEnabled(False)
+        self.nas_test_status.setText(t(self.lang, "nas_testing"))
+        fields = self._nas_fields()
+        mgr = self.account_manager
+        self._nas_test_worker = Worker(
+            lambda: mgr.test_nas_connection(**fields), self)
+        self._nas_test_worker.done.connect(self._nas_test_done)
+        self._nas_test_worker.failed.connect(self._nas_test_failed)
+        self._nas_test_worker.start()
+
+    def _nas_test_done(self, _info):
+        self.nas_test_btn.setEnabled(True)
+        self.nas_test_status.setText(t(self.lang, "nas_test_ok"))
+
+    def _nas_test_failed(self, key, _fmt):
+        self.nas_test_btn.setEnabled(True)
+        self.nas_test_status.setText(t(
+            self.lang,
+            "err_nas_fields" if key == "err_nas_fields"
+            else "nas_test_failed"))
 
     def _open_google_console(self, name: str):
         """Open one fixed Google Cloud Console page (item 49)."""
@@ -3274,19 +3757,26 @@ class ConnectWizard(QWizard):
         status = t(
             self.lang,
             "wizard_waiting_mega" if provider == "mega"
+            else "wizard_waiting_nas" if provider == "nas"
             else "wizard_waiting")
-        if provider != "mega":
+        if provider not in ("mega", "nas"):
             own = bool(self.client_id.text().strip()
                        and self.client_secret.text().strip())
             status += "\n\n" + t(
                 self.lang,
                 "wizard_client_own" if own else "wizard_client_shared")
         self.connect_status.setText(status)
+        nas_fields = self._nas_fields() if provider == "nas" else {}
         kwargs = dict(
             client_id=self.client_id.text().strip(),
             client_secret=self.client_secret.text().strip(),
-            user=self.mega_user.text().strip(),
-            password=self.mega_password.text(),
+            user=(nas_fields.get("user") if provider == "nas"
+                  else self.mega_user.text().strip()),
+            password=(nas_fields.get("password") if provider == "nas"
+                      else self.mega_password.text()),
+            nas_protocol=nas_fields.get("nas_protocol", ""),
+            nas_address=nas_fields.get("nas_address", ""),
+            nas_path=nas_fields.get("nas_path", ""),
             twofa=self.mega_2fa.text().strip(),
             icon_file=find_icon(),
             cancel_event=cancel_event,
@@ -3330,7 +3820,8 @@ class ConnectWizard(QWizard):
             answer)
 
     def _clear_secrets(self):
-        for field in (self.client_secret, self.mega_password, self.mega_2fa):
+        for field in (self.client_secret, self.mega_password,
+                      self.mega_2fa, self.nas_password):
             field.clear()
 
     def _connect_done(self, account):
@@ -4117,6 +4608,14 @@ class MainWindow(QMainWindow):
         name.setMinimumWidth(0)
         titles.addWidget(name)
         sub = provider_label(self.lang, acc.provider)
+        if getattr(acc, "provider", "") == "nas":
+            protocol = str(getattr(acc, "nas_protocol", "") or "").upper()
+            address = str(getattr(acc, "nas_address", "") or "")
+            folder = str(getattr(acc, "nas_path", "") or "")
+            detail = " • ".join(x for x in (protocol, address,
+                                            folder) if x)
+            if detail:
+                sub = f"{sub} • {detail}"
         if getattr(acc, "drive_email", ""):
             sub = f"{sub} • {acc.drive_email}"
         sub_label = QLabel(sub)
@@ -4546,24 +5045,20 @@ class MainWindow(QMainWindow):
 
 
     def _files_fetch_thumbnails(self, acc, rows):
-        """Provider thumbnails for the Files tab (item 42).
+        """Preview thumbnails for the Files tab (items 42/65).
 
-        Small preview images from Google Drive / OneDrive APIs in
-        a worker thread. The whole file is never downloaded for a
-        preview; other providers keep the generic icon, honestly.
-        The same small bytes also become the file's gvfs
-        custom-icon inside the mount (item 46, toggleable, default
-        on) so Nemo icon view shows a preview without any
-        system-wide thumbnailer and without touching local files.
+        Drive/OneDrive/Box: small provider preview. MEGA/NAS/
+        crypt: only an already downloaded/pinned copy. The whole
+        file is never downloaded for a preview. Already-applied
+        previews are reused from disk, failed files wait out the
+        backoff, and the same small bytes become the file's gvfs
+        custom-icon inside the mount (toggleable, default on).
         """
+        if acc is None:
+            return
         manager = self.account_manager
-        if manager is None or acc is None or acc.provider not in \
-                ("drive", "onedrive"):
-            return
-        if not hasattr(manager, "provider_thumbnails"):
-            return
-        rels = [row[1] for row in rows if not row[2]]
-        if not rels:
+        file_rows = [row for row in rows if not row[2]]
+        if not file_rows:
             return
         items = {}
         for i in range(self.files_tree.topLevelItemCount()):
@@ -4571,18 +5066,37 @@ class MainWindow(QMainWindow):
             rel = item.data(0, Qt.ItemDataRole.UserRole)
             if rel:
                 items[rel] = item
-
         paths = self.paths
         custom_icon = bool(self._app_prefs.get("nemo_custom_icon",
                                                True))
 
         def job():
-            thumbs = manager.provider_thumbnails(acc, rels)
-            if custom_icon and thumbs:
-                try:
-                    apply_custom_icons(paths, acc, rows, thumbs)
-                except Exception:
-                    log.exception("custom-icon apply failed")
+            thumbs = {}
+            for row in file_rows:
+                data = custom_icon_bytes(paths, acc, row[1]) \
+                    or local_preview_bytes(paths, acc, row)
+                if data:
+                    thumbs[row[1]] = data
+            missing = [row for row in missing_custom_icon_rows(
+                paths, acc, file_rows) if row[1] not in thumbs]
+            if (missing and manager is not None
+                    and acc.provider in ("drive", "onedrive", "box")
+                    and hasattr(manager, "provider_thumbnails")):
+                fetched = manager.provider_thumbnails(
+                    acc, [row[1] for row in missing])
+                thumbs.update(fetched)
+                if custom_icon:
+                    try:
+                        apply_custom_icons(paths, acc, missing,
+                                           fetched)
+                        record_thumbnail_attempts(
+                            paths, acc, missing, fetched)
+                    except Exception:
+                        log.exception("custom-icon apply failed")
+            elif missing and custom_icon:
+                # No provider preview exists (MEGA/NAS/crypt):
+                # remember, so we do not rescan every round.
+                record_thumbnail_attempts(paths, acc, missing, {})
             return thumbs
 
         def done(thumbs):
@@ -5906,17 +6420,81 @@ class MainWindow(QMainWindow):
             return
         self._emblem_busy.add(account.id)
         paths = self.paths
+        manager = self.account_manager
+        custom_icon = bool(self._app_prefs.get("nemo_custom_icon",
+                                               True))
 
         def job():
-            return sync_mod.apply_emblems(
+            count = sync_mod.apply_emblems(
                 paths, account, syncing=syncing, errors=errors,
                 max_entries=max_entries)
+            # Items 64/65: provider previews as Nemo custom-icons
+            # are prefetched here in bounded rounds, metadata +
+            # small provider bytes only -- the whole file is never
+            # downloaded and the cache does not grow. Every
+            # provider takes part: Drive/OneDrive/Box from the
+            # provider API, MEGA/NAS/crypt from an already
+            # downloaded/pinned copy only. Failed files wait out
+            # a backoff instead of blocking the queue, and while
+            # missing previews remain the next round comes in
+            # 30 s instead of waiting for the 5-minute timer, so
+            # a photo folder fills up promptly.
+            remaining = 0
+            if custom_icon:
+                try:
+                    scanned = scan_mount_image_rows(account)
+                    missing = missing_custom_icon_rows(
+                        paths, account, scanned)
+                    rows = missing[:60]
+                    remaining = max(0, len(missing) - len(rows))
+                    if rows:
+                        thumbs = {}
+                        for row in rows:
+                            data = local_preview_bytes(
+                                paths, account, row)
+                            if data:
+                                thumbs[row[1]] = data
+                        provider_rows = [
+                            row for row in rows
+                            if row[1] not in thumbs]
+                        if (provider_rows and manager is not None
+                                and account.provider in
+                                ("drive", "onedrive", "box")
+                                and hasattr(manager,
+                                            "provider_thumbnails")):
+                            thumbs.update(
+                                manager.provider_thumbnails(
+                                    account,
+                                    [row[1]
+                                     for row in provider_rows]))
+                        applied = apply_custom_icons(
+                            paths, account, rows, thumbs) \
+                            if thumbs else 0
+                        record_thumbnail_attempts(
+                            paths, account, rows, thumbs)
+                        log.info(
+                            "thumbnail prefetch provider=%s "
+                            "scanned=%d missing=%d fetched=%d "
+                            "applied=%d remaining=%d",
+                            account.provider, len(scanned),
+                            len(missing), len(thumbs), applied,
+                            remaining)
+                except Exception:
+                    log.exception("custom-icon prefetch failed")
+            return count, remaining
 
-        def done(_count):
+        def done(result):
             self._emblem_busy.discard(account.id)
             if self._emblem_failed:
                 self._emblem_failed = False
                 self._refresh_summary()
+            remaining = result[1] if isinstance(result, tuple) \
+                and len(result) > 1 else 0
+            if remaining and not getattr(self, "_sleeping", False) \
+                    and not self._battery_paused:
+                QTimer.singleShot(
+                    30_000,
+                    lambda: self._refresh_emblems_async(account))
 
         def failed(key, _fmt):
             self._emblem_busy.discard(account.id)

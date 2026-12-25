@@ -38,7 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import zssync_core as core
-from zssync_accounts import Account, AccountManager
+from zssync_accounts import (Account, AccountManager,
+                             account_remote_path, account_target)
 from zssync_core import Paths, Settings, ZsSyncError
 
 logger = logging.getLogger("zssync")
@@ -363,8 +364,10 @@ def cache_file_for(paths: Paths, account: Account, relpath: str) -> Path:
     core.validate_id(account.remote, "remote")
     if paths.cache_dir.is_symlink():
         raise ValueError("cache dir is a symlink")
+    # Mounting remote:nas_path puts the VFS cache under
+    # vfs/<remote>/<nas_path>/... (rclone layout).
     return _safe_join(paths.cache_dir / account.id / "vfs" / account.remote,
-                      relpath)
+                      account_remote_path(account, relpath))
 
 
 def is_cached(paths: Paths, account: Account, relpath: str,
@@ -416,7 +419,7 @@ def _pin_path_locked(accounts_mgr: AccountManager, account: Account,
     store = PinStore(paths)
     rclone = accounts_mgr.rclone_bin()
     config = ["--config", str(paths.rclone_config)]
-    source = f"{account.remote}:{rel}"
+    source = account_target(account, rel)
     try:
         stat = accounts_mgr.runner([rclone, "lsjson", source, "--stat"] + config,
                                    timeout=120)
@@ -501,6 +504,10 @@ def dirty_cache_files(paths: Paths, account: Account,
         return []
     meta_root = paths.cache_dir / account.id / "vfsMeta" / account.remote
     cache_root = paths.cache_dir / account.id / "vfs" / account.remote
+    nas_root = str(getattr(account, "nas_path", "") or "").strip("/")
+    if nas_root:
+        meta_root = meta_root / nas_root
+        cache_root = cache_root / nas_root
     if meta_root.is_symlink() or not meta_root.is_dir():
         return []
     if relpath:
@@ -923,7 +930,7 @@ def install_app_icons(paths: Paths, assets_dir, runner=None,
             base = source.stem[:-(len(size) + 1)]
             jobs.append((source, hicolor / f"{size}x{size}" / "apps"
                          / f"{base}.png", False))
-    for provider in ("drive", "onedrive", "mega", "box", "crypt"):
+    for provider in ("drive", "onedrive", "mega", "box", "crypt", "nas"):
         svg = assets / f"zssync-{provider}.svg"
         if svg.is_file():
             jobs.append((svg, paths.icons_dir / f"zssync-{provider}.svg",
@@ -1227,6 +1234,12 @@ def _accounts_may_share_storage(a: Account | None,
         return True
     if a.provider != b.provider:
         return False
+    if a.provider == b.provider == "nas":
+        # Different NAS address/protocol = provably different storage.
+        if (getattr(a, "nas_protocol", "") != getattr(b, "nas_protocol", "")
+                or str(getattr(a, "nas_address", "")).casefold()
+                != str(getattr(b, "nas_address", "")).casefold()):
+            return False
     email_a = str(getattr(a, "drive_email", "") or "").casefold()
     email_b = str(getattr(b, "drive_email", "") or "").casefold()
     if email_a and email_b and email_a != email_b:
@@ -1251,6 +1264,9 @@ def _remote_folders_overlap(folder_a: SyncFolder, account_a: Account | None,
         vault = str(getattr(account, "vault_path", "") or "").strip("/")
         if vault and getattr(account, "base_account_id", ""):
             return f"{vault}/{folder.remote_path}"
+        nas_root = str(getattr(account, "nas_path", "") or "").strip("/")
+        if nas_root:
+            return f"{nas_root}/{folder.remote_path}"
         return folder.remote_path
 
     def local_root(account: Account | None) -> Path | None:
@@ -1658,8 +1674,9 @@ def _remote_side(account: Account, folder: SyncFolder,
         backup2 = root / ".zssync-backup" / folder.id / stamp
         return str(path2), str(backup2)
     core.validate_id(account.remote, "remote")
-    return (f"{account.remote}:{folder.remote_path}",
-            f"{account.remote}:.zssync-backup/{folder.id}/{stamp}")
+    return (account_target(account, folder.remote_path),
+            account_target(
+                account, f".zssync-backup/{folder.id}/{stamp}"))
 
 
 def build_bisync_command(rclone_bin: str, paths: Paths, settings: Settings,

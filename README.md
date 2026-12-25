@@ -8,7 +8,7 @@ follows the system and can be switched in Settings.
 
 *Magyarul: [README.hu.md](README.hu.md)*
 
-**Version 1.1.2.** Premium interface polish in every view: grouped action bars instead of cramped side columns, readable footer in both themes, settings group titles without clipping, consistent spacing and contrast in light and dark themes.
+**Version 1.2.1.** Thumbnail fix for every provider: Google Drive, OneDrive and Box previews now fetch reliably in Nemo (token refresh before lookup, authenticated Drive preview, OneDrive thumbnail hosts), failed files no longer block the preview queue, and photo folders fill up in bounded background rounds without downloading whole files. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail. Version 1.2.0 added own NAS support (WebDAV, SMB, SFTP) with a wizard and a connection test before saving, plus a premium, searchable, sectioned Help in Hungarian and English covering every main feature.
 icons, account cards with provider icon, mounted state, storage
 bar and last sync, an "add a new service" card, a tidier Files
 view (name, sync state, size, modified date, search), and a
@@ -101,10 +101,14 @@ data goes only to the provider you connected.
 - Sharing link from the right-click menu or the Accounts tab; shared
   items get a mark, and sharing can be revoked from the same places.
 
-### Four providers, accounts, wizard
+### Providers, own NAS, accounts, wizard
 
-- Google Drive, OneDrive, MEGA and Box; multiple accounts per
-  provider, each with its own sidebar entry and mount folder.
+- Google Drive, OneDrive, MEGA, Box and your own NAS (WebDAV, SMB
+  or SFTP, optionally rooted in one folder on the NAS); multiple
+  accounts per provider, each with its own sidebar entry and mount
+  folder. The NAS wizard tests the connection before saving; SFTP
+  pins the server key on first connection (or uses your
+  `~/.ssh/known_hosts`) and refuses later key changes.
 - First-run wizard: choose provider → sign in → done. OAuth providers
   sign in in the browser on the provider's own page; ZsSync never
   sees your password. MEGA uses e-mail + password (+ 2FA if enabled);
@@ -136,10 +140,10 @@ data goes only to the provider you connected.
 
 ### Option A: .deb (recommended)
 
-Double-click `zssync_1.1.2_amd64.deb` in the file manager, or:
+Double-click `zssync_1.2.1_amd64.deb` in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.1.2_amd64.deb
+sudo apt install ./zssync_1.2.1_amd64.deb
 ```
 
 Dependencies (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin; Nemo,
@@ -153,7 +157,7 @@ in your own home folder.
 ### Option B: install.sh (user-level, no sudo)
 
 ```bash
-tar -xzf zssync-1.1.2.tar.gz && cd zssync-1.1.2 && ./install.sh
+tar -xzf zssync-1.2.1.tar.gz && cd zssync-1.2.1 && ./install.sh
 ```
 
 Installs under `~/.local/lib/zssync` with a launcher at
@@ -602,7 +606,7 @@ uninstaller behaviour is proven by test-HOME trials
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # builds packaging/zssync_1.1.2_amd64.deb
+./packaging/build_deb.sh   # builds packaging/zssync_1.2.1_amd64.deb
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reproducible
 ```
 

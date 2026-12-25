@@ -45,6 +45,7 @@ ICONS = [
     ("zssync-mega", [16, 22, 24, 32, 48, 64, 128, 256], False),
     ("zssync-box", [16, 22, 24, 32, 48, 64, 128, 256], False),
     ("zssync-crypt", [16, 22, 24, 32, 48, 64, 128, 256], False),
+    ("zssync-nas", [16, 22, 24, 32, 48, 64, 128, 256], False),
     ("emblem-zssync-ok", [16, 22, 24, 32, 48, 64], False),
     ("emblem-zssync-cloud", [16, 22, 24, 32, 48, 64], False),
     ("emblem-zssync-sync", [16, 22, 24, 32, 48, 64], False),

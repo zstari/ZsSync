@@ -44,6 +44,10 @@ def load_app_logic():
         "stop_bisync_processes", "app_prefs_file", "load_app_prefs",
         "_write_private_file", "save_app_prefs", "_image_suffix",
         "custom_icon_state_file", "apply_custom_icons",
+        "_custom_icon_digest", "THUMBNAIL_RETRY_SECONDS",
+        "thumbnail_attempts_file", "_load_json_dict",
+        "record_thumbnail_attempts", "custom_icon_bytes",
+        "missing_custom_icon_rows", "scan_mount_image_rows",
         "remove_custom_icons", "thumbnailer_dir",
         "thumbnailer_registration", "install_thumbnailer",
         "remove_thumbnailer", "account_mount_path",
@@ -565,8 +569,8 @@ class TestLicence24(unittest.TestCase):
         self.assertIn("Riverbank Computing", BUILD_SRC)
         self.assertIn("remove|deconfigure|upgrade", BUILD_SRC)
         self.assertNotIn("restart it after the upgrade", BUILD_SRC)
-        self.assertIn('VERSION="1.1.2"', BUILD_SRC)
-        self.assertIn('VERSION="1.1.2"', INSTALL_SRC)
+        self.assertIn('VERSION="1.2.1"', BUILD_SRC)
+        self.assertIn('VERSION="1.2.1"', INSTALL_SRC)
 
 
 class TestPrermUpgrade45(unittest.TestCase):

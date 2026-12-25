@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.1.2"
+__version__ = "1.2.1"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -338,6 +338,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "err_pin_failed": "A kitűzés nem sikerült. Ellenőrizd az internetkapcsolatot, majd próbáld újra.",
         "err_unknown_path": "Ez az útvonal nem tartozik egyik ZsSync-fiókhoz vagy szinkronmappához sem: {path}",
         "err_provider_unsupported": "Ez a szolgáltató így nem adható hozzá.",
+        "err_nas_fields": "Töltsd ki a NAS címét, felhasználónevét és jelszavát, és ellenőrizd a cím formátumát. WebDAV-nál teljes http(s) cím kell, SMB/SFTP-nél gépnév vagy IP-cím (porttal is lehet). A mappa opcionális, de nem tartalmazhat „..” részt.",
         "err_share_failed": "A megosztási link készítése nem sikerült. Próbáld újra, vagy használd a szolgáltató weboldalát.",
         "err_unknown_action": "Ismeretlen művelet: {action}",
         "info_pinned_offline": "A kitűzött fájlok külön, csak általad olvasható mappában vannak a gépen, így internet nélkül is elérhetők. A fiók eltávolítása a kitűzött másolatokat nem törli.",
@@ -834,6 +835,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "err_pin_failed": "Pinning failed. Check your internet connection, then try again.",
         "err_unknown_path": "This path does not belong to any ZsSync account or sync folder: {path}",
         "err_provider_unsupported": "This provider cannot be added this way.",
+        "err_nas_fields": "Fill in the NAS address, user name and password, and check the address format. WebDAV needs a full http(s) address; SMB/SFTP a host name or IP address (a port is allowed). The folder is optional but must not contain a “..” part.",
         "err_share_failed": "Creating the share link failed. Try again, or use the provider's website.",
         "err_unknown_action": "Unknown action: {action}",
         "info_pinned_offline": "Pinned files live in a separate owner-only folder on this computer, so they are available without internet. Removing the account does not delete pinned copies.",
@@ -1606,7 +1608,7 @@ class Paths:
 @dataclass
 class Settings:
     language: str = "auto"            # auto | hu | en
-    theme: str = "auto"               # auto | light | dark (1.1.2)
+    theme: str = "auto"               # auto | light | dark (1.2.0)
     cache_max_gb: float = 20.0        # space limit on this computer
     cache_max_age_hours: int = 720    # 30 days
     poll_interval_minutes: int = 5    # cloud change check
@@ -3498,7 +3500,8 @@ def build_mount_command(rclone_bin: str, paths: Paths, settings: Settings,
 #: (``RCLONE_<BACKEND>_<OPTION>``) must never leak in from the parent
 #: process, or an inherited client_id/token would silently override
 #: the wizard fields / the owner-only config (proven 2026-12-23).
-RCLONE_BACKENDS = ("drive", "onedrive", "box", "mega", "crypt")
+RCLONE_BACKENDS = ("drive", "onedrive", "box", "mega", "crypt",
+                   "webdav", "smb", "sftp")
 
 
 def oauth_client_env(backend: str, client_id: str,
@@ -3544,6 +3547,13 @@ def sanitized_rclone_env(env_extra: dict | None = None,
     allowed = {f"RCLONE_{b.upper()}_{suffix}"
                for b in RCLONE_BACKENDS
                for suffix in ("CLIENT_ID", "CLIENT_SECRET")}
+    # Own NAS / MEGA sign-in: address and user name travel via the
+    # environment during config creation (never argv). Passwords
+    # are NOT allowed here: they are persisted obscured afterwards.
+    allowed |= {"RCLONE_MEGA_USER", "RCLONE_WEBDAV_URL",
+                "RCLONE_WEBDAV_USER", "RCLONE_SMB_HOST",
+                "RCLONE_SMB_USER", "RCLONE_SFTP_HOST",
+                "RCLONE_SFTP_USER"}
     for key, value in (env_extra or {}).items():
         if value is None:
             env.pop(key, None)
@@ -3934,6 +3944,7 @@ def remove_bookmark(bookmarks_file: Path, mount_point: Path) -> bool:
 PROVIDER_ICON_NAMES = {
     "drive": "zssync-drive", "onedrive": "zssync-onedrive",
     "mega": "zssync-mega", "box": "zssync-box", "crypt": "zssync-crypt",
+    "nas": "zssync-nas",
 }
 
 

@@ -133,7 +133,7 @@ class TestInstaller(ShellCase):
         version = subprocess.run([str(self.launcher), "--version"],
                                  capture_output=True, text=True,
                                  env=self.env(), timeout=30)
-        self.assertEqual(version.stdout.strip(), "ZsSync 1.1.2")
+        self.assertEqual(version.stdout.strip(), "ZsSync 1.2.1")
 
     def test_symlink_destination_aborts_before_copying(self):
         victim = self.tmp / "victim.txt"
@@ -497,12 +497,12 @@ class TestShareGuard(unittest.TestCase):
 
 class TestVersionAndDeb(unittest.TestCase):
     def test_version_consistent_and_no_email_in_scripts(self):
-        self.assertEqual(core.__version__, "1.1.2")
+        self.assertEqual(core.__version__, "1.2.1")
         email_re = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
         for name in ("install.sh", "uninstall.sh", "packaging/build_deb.sh",
                      "zssync.py", "zssync_app.py"):
             text = (ROOT / name).read_text(encoding="utf-8")
-            self.assertIn("1.1.2", text, name)
+            self.assertIn("1.2.1", text, name)
             self.assertIsNone(email_re.search(text), name)
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb missing")
@@ -515,13 +515,13 @@ class TestVersionAndDeb(unittest.TestCase):
                 ["bash", str(ROOT / "packaging" / "build_deb.sh")],
                 capture_output=True, text=True, env=env, timeout=180)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            deb = ROOT / "packaging" / "zssync_1.1.2_amd64.deb"
+            deb = ROOT / "packaging" / "zssync_1.2.1_amd64.deb"
             hashes.append(hashlib.sha256(deb.read_bytes()).hexdigest())
         self.assertEqual(hashes[0], hashes[1],
                          "same SOURCE_DATE_EPOCH must give identical .deb")
         info = subprocess.run(["dpkg-deb", "--info", str(deb)],
                               capture_output=True, text=True, timeout=30)
-        self.assertIn("Version: 1.1.2", info.stdout)
+        self.assertIn("Version: 1.2.1", info.stdout)
         self.assertIn("Maintainer: ZsSync Contributors", info.stdout)
         self.assertNotIn("@", info.stdout.split("Description:")[0]
                          .split("Maintainer:")[1])

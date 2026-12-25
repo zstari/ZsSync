@@ -51,6 +51,7 @@ from pathlib import Path
 
 import zssync_core as core
 import zssync_sync as sync
+from zssync_accounts import account_target
 from zssync_core import Settings
 
 logger = logging.getLogger("zssync")
@@ -380,7 +381,7 @@ def _download_and_swap(manager, account, store: sync.PinStore, rel: str,
         os.chmod(tmp_dir, 0o700)
         payload = tmp_dir / "payload"
         verb = "copy" if is_dir else "copyto"
-        source = f"{account.remote}:{rel}"
+        source = account_target(account, rel)
         try:
             res = manager.runner([rclone, verb, source, str(payload)]
                                  + config, timeout=3600)
@@ -503,7 +504,7 @@ def _refresh_one(manager, account, store: sync.PinStore, rel: str, *,
         core.log_activity(paths, "pin_conflict", rel, account.id)
     old_size = _local_size(dest) if exists and not symlink else 0
 
-    source = f"{account.remote}:{rel}"
+    source = account_target(account, rel)
     try:
         stat = manager.runner([rclone, "lsjson", source, "--stat"]
                               + config, timeout=120)

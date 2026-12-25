@@ -163,7 +163,7 @@ class AccountsTest(unittest.TestCase):
 
     def test_providers_table(self):
         self.assertEqual(set(acc.PROVIDERS),
-                         {"drive", "onedrive", "mega", "box", "crypt"})
+                         {"drive", "onedrive", "mega", "box", "crypt", "nas"})
         for info in acc.PROVIDERS.values():
             self.assertIn("hu", info["label"])
             self.assertIn("en", info["label"])

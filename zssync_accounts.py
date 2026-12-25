@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ZsSync accounts: multiple cloud accounts, one rclone remote + mount each.
 
-Providers: Google Drive, OneDrive, MEGA, Box, plus rclone ``crypt``
+Providers: Google Drive, OneDrive, MEGA, Box, own NAS (WebDAV/SMB/
+SFTP), plus rclone ``crypt``
 (encrypted folder on top of another account). Qt-free and unit-testable:
 the process runner / popen / which are injectable, exactly like the core.
 
@@ -27,8 +28,10 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 import unicodedata
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,6 +72,14 @@ PROVIDERS: dict[str, dict] = {
         "trash_url": "https://app.box.com/trash",
         "share_supported": True, "about_supported": True,
     },
+    "nas": {
+        "label": {"hu": "Saját NAS", "en": "Own NAS"},
+        # The real backend depends on the chosen protocol
+        # (webdav/smb/sftp); see backend_for().
+        "backend": "webdav", "oauth": False,
+        "web_url": "", "trash_url": "",
+        "share_supported": False, "about_supported": True,
+    },
     "crypt": {
         "label": {"hu": "Titkosított mappa", "en": "Encrypted folder"},
         "backend": "crypt", "oauth": False,
@@ -85,6 +96,106 @@ def provider_label(provider: str, lang: str) -> str:
     info = PROVIDERS.get(provider) or {}
     label = info.get("label") or {}
     return label.get(lang) or label.get("en") or provider
+
+
+#: Own-NAS protocols (1.2.0): protocol -> rclone backend.
+NAS_PROTOCOLS = {"webdav": "webdav", "smb": "smb", "sftp": "sftp"}
+
+
+def backend_for(provider: str, nas_protocol: str = "") -> str:
+    """rclone backend for a provider (NAS depends on protocol)."""
+    if provider == "nas":
+        return NAS_PROTOCOLS.get(str(nas_protocol or "").lower(), "")
+    return str((PROVIDERS.get(provider) or {}).get("backend") or "")
+
+
+def _check_nas_path(nas_path: str) -> str:
+    """Optional folder inside the NAS, relative and traversal-free."""
+    path = _single_line("nas_path", nas_path).strip().strip("/")
+    if not path:
+        return ""
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts) or "\\" in path:
+        raise ValueError("invalid NAS folder")
+    return path
+
+
+def normalize_nas_address(protocol: str, address: str):
+    """Validate/normalize a NAS address; return (address, port|None).
+
+    WebDAV: an http(s) URL (https assumed when no scheme is given),
+    credentials/query/fragment refused -- the password belongs in
+    its own field, never inside a URL that could reach a log.
+    SMB/SFTP: host or host:port (a scheme prefix is tolerated and
+    stripped, a path is refused; the folder goes in its own field).
+    """
+    protocol = str(protocol or "").lower()
+    if protocol not in NAS_PROTOCOLS:
+        raise ValueError("unknown NAS protocol")
+    address = _single_line("nas_address", address).strip()
+    if not address or " " in address:
+        raise ValueError("invalid NAS address")
+    if protocol == "webdav":
+        if "://" not in address:
+            address = "https://" + address
+        parts = urllib.parse.urlsplit(address)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("invalid WebDAV address")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("WebDAV address must not carry credentials")
+        try:
+            port = parts.port
+        except ValueError:
+            raise ValueError("invalid WebDAV port")
+        host = parts.hostname
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = host + (f":{port}" if port else "")
+        path = parts.path.rstrip("/")
+        if ".." in path.split("/"):
+            raise ValueError("invalid WebDAV path")
+        return f"{parts.scheme}://{netloc}{path}", port
+    for scheme in ("smb://", "cifs://", "sftp://", "ssh://"):
+        if address.lower().startswith(scheme):
+            address = address[len(scheme):]
+            break
+    address = address.rstrip("/")
+    if "/" in address or "@" in address:
+        raise ValueError("invalid NAS host")
+    if address.startswith("["):
+        match = re.match(r"^\[([^\]]+)\](?::(\d+))?$", address)
+        if not match:
+            raise ValueError("invalid NAS host")
+        host, port = match.group(1), match.group(2)
+    elif address.count(":") == 1:
+        host, port = address.rsplit(":", 1)
+        if not port.isdigit():
+            raise ValueError("invalid NAS port")
+    else:
+        host, port = address, None
+    if not host or not re.match(r"^[A-Za-z0-9._:\-]+$", host):
+        raise ValueError("invalid NAS host")
+    port_int = int(port) if port else None
+    if port_int is not None and not (1 <= port_int <= 65535):
+        raise ValueError("invalid NAS port")
+    return host, port_int
+
+
+def account_remote_path(account: "Account", rel: str = "") -> str:
+    """Path inside the rclone remote for an account-relative path.
+
+    A NAS account may be rooted in a subfolder (nas_path); every
+    target built from an account must go through here so mount,
+    pinning, sync folders and lock cleanup all see the same root.
+    """
+    rel = str(rel or "").strip().strip("/")
+    root = str(getattr(account, "nas_path", "") or "").strip().strip("/")
+    return "/".join(p for p in (root, rel) if p)
+
+
+def account_target(account: "Account", rel: str = "") -> str:
+    """``remote:path`` for an account-relative path."""
+    return f"{account.remote}:{account_remote_path(account, rel)}"
 
 
 #: Bilingual (HU/EN) texts owned by this module (0.5.9 audit items
@@ -236,6 +347,12 @@ class Account:
     # OneDrive drive identity shown to the user for confirmation.
     drive_name: str = ""
     drive_email: str = ""
+    # Own NAS (1.2.0): protocol/address/folder. The address never
+    # carries credentials (normalize_nas_address refuses them);
+    # user/password live only in the owner-only rclone config.
+    nas_protocol: str = ""
+    nas_address: str = ""
+    nas_path: str = ""
 
     @property
     def mount_path(self) -> Path:
@@ -263,6 +380,20 @@ class Account:
         for value in (self.drive_name, self.drive_email):
             if "\n" in str(value) or "\r" in str(value):
                 raise ValueError("invalid drive info")
+        if self.provider == "nas":
+            if self.nas_protocol not in NAS_PROTOCOLS:
+                raise ValueError("invalid NAS protocol")
+            # Re-normalizing must be a no-op for a stored address.
+            address, _port = normalize_nas_address(
+                self.nas_protocol, self.nas_address)
+            if self.nas_protocol == "webdav" and address != self.nas_address:
+                raise ValueError("invalid NAS address")
+            if self.nas_protocol != "webdav" and address != self.nas_address:
+                raise ValueError("invalid NAS address")
+            if _check_nas_path(self.nas_path) != self.nas_path:
+                raise ValueError("invalid NAS folder")
+        elif self.nas_protocol or self.nas_address or self.nas_path:
+            raise ValueError("NAS fields on a non-NAS account")
         return self
 
     def to_dict(self) -> dict:
@@ -272,7 +403,10 @@ class Account:
                 "base_account_id": self.base_account_id,
                 "vault_path": self.vault_path,
                 "drive_name": self.drive_name,
-                "drive_email": self.drive_email}
+                "drive_email": self.drive_email,
+                "nas_protocol": self.nas_protocol,
+                "nas_address": self.nas_address,
+                "nas_path": self.nas_path}
 
     @classmethod
     def from_dict(cls, data: dict) -> "Account":
@@ -285,7 +419,10 @@ class Account:
                    base_account_id=str(data.get("base_account_id") or ""),
                    vault_path=str(data.get("vault_path") or ""),
                    drive_name=str(data.get("drive_name") or ""),
-                   drive_email=str(data.get("drive_email") or "")).validate()
+                   drive_email=str(data.get("drive_email") or ""),
+                   nas_protocol=str(data.get("nas_protocol") or ""),
+                   nas_address=str(data.get("nas_address") or ""),
+                   nas_path=str(data.get("nas_path") or "")).validate()
 
 
 class AccountStore:
@@ -456,7 +593,12 @@ def _resolved_remote_identity(account: Account, remote_path: str,
         vault = (current.vault_path or "").strip("/")
         prefix = f"{vault}/{prefix}" if prefix else vault
         current = base
-    effective = "/".join(p for p in (prefix,
+    # A NAS account rooted in a subfolder: that folder is part of
+    # the effective path, so overlap with a twin account rooted
+    # elsewhere on the same NAS is judged on real paths.
+    nas_root = (current.nas_path or "").strip("/") \
+        if current.provider == "nas" else ""
+    effective = "/".join(p for p in (nas_root, prefix,
                                      str(remote_path or "").strip("/"))
                          if p)
     return current.id, effective
@@ -501,7 +643,12 @@ def accounts_remote_overlap(account_a: Account, path_a: str,
             or (base_a.provider == base_b.provider
                 and bool(base_a.drive_email)
                 and base_a.drive_email.casefold()
-                == base_b.drive_email.casefold()))
+                == base_b.drive_email.casefold())
+            or (base_a.provider == base_b.provider == "nas"
+                and base_a.nas_protocol == base_b.nas_protocol
+                and bool(base_a.nas_address)
+                and base_a.nas_address.casefold()
+                == base_b.nas_address.casefold()))
     return same_identity and remote_paths_overlap(eff_a, eff_b)
 
 
@@ -509,7 +656,9 @@ def connect_plan(provider: str, remote: str, *, client_id: str = "",
                  client_secret: str = "", user: str = "",
                  password: str = "", twofa: str = "",
                  base_remote: str = "", vault_path: str = "ZsSyncVault",
-                 password2: str = "") -> dict:
+                 password2: str = "", nas_protocol: str = "",
+                 nas_address: str = "", nas_path: str = "",
+                 known_hosts_file: str = "") -> dict:
     """Plan for the non-interactive ``config create`` state machine.
 
     Returns {params, env, persist, obscure}: non-secret options as
@@ -524,7 +673,9 @@ def connect_plan(provider: str, remote: str, *, client_id: str = "",
     the bundled rclone v1.76.1 on 2026-12-23 (drive: shared-client
     warning -> config_is_local -> team drive; onedrive:
     config_is_local -> type/drive choice; box: config_is_local;
-    mega/crypt: no questions). Raises ValueError on invalid input.
+    mega/crypt: no questions; webdav/smb/sftp likewise no questions
+    with the address/user in the environment, proven 2026-12-25).
+    Raises ValueError on invalid input.
     """
     if provider not in PROVIDERS:
         raise ValueError(f"unknown provider: {provider}")
@@ -584,6 +735,42 @@ def connect_plan(provider: str, remote: str, *, client_id: str = "",
             # itself stores it. ACCOUNT_MESSAGES[
             # "mega_2fa_plain_storage"] says this to the user.
             persist["2fa"] = twofa
+    elif provider == "nas":
+        # Own NAS (1.2.0). Address and user travel via the
+        # environment and are persisted into the owner-only config
+        # afterwards, exactly like MEGA: nothing personal in argv.
+        # The password is stored obscured (rclone's reversible
+        # form, NOT real encryption) in that 0600 config, never in
+        # a log; the wizard says so plainly.
+        protocol = str(nas_protocol or "").lower()
+        address, port = normalize_nas_address(protocol, nas_address)
+        _check_nas_path(nas_path)
+        if not user or not password:
+            raise ValueError("NAS needs a user and a password")
+        params = {}
+        backend = NAS_PROTOCOLS[protocol]
+        prefix = "RCLONE_" + backend.upper()
+        if protocol == "webdav":
+            env[prefix + "_URL"] = address
+            persist["url"] = address
+            persist["vendor"] = "other"
+        else:
+            env[prefix + "_HOST"] = address
+            persist["host"] = address
+            if port:
+                persist["port"] = str(port)
+        env[prefix + "_USER"] = user
+        persist["user"] = user
+        obscure["pass"] = password
+        if protocol == "sftp":
+            if known_hosts_file:
+                persist["known_hosts_file"] = _single_line(
+                    "known_hosts_file", known_hosts_file)
+            else:
+                # Trust on first use: pin the host key during the
+                # connection test, then _run_connect turns pinning
+                # off so later key changes are refused.
+                persist["pin_host_key"] = "true"
     else:  # crypt
         # Audit 20: password/password2 are stored obscured, which
         # is reversible by design (anyone with the 0600 config can
@@ -623,7 +810,7 @@ def build_account_mount_command(rclone_bin: str, paths: Paths,
     limit = settings.cache_max_gb if cache_limit_gb is None else cache_limit_gb
     tuning = core.mount_tuning(settings, account.provider)
     cmd = [
-        rclone_bin, "mount", f"{account.remote}:", str(account.mount_path),
+        rclone_bin, "mount", account_target(account), str(account.mount_path),
         "--config", str(paths.rclone_config),
         "--vfs-cache-mode", "full",
         "--vfs-cache-max-size", core._fmt_gb(float(limit)),
@@ -669,6 +856,9 @@ class AccountManager:
         #: Injectable HTTPS transport for sharing APIs (tests).
         self.http = http
         self.http_bytes = None  # injectable thumbnail fetch (tests)
+        # Item 65: thumbnail fetches run 4-way parallel; token
+        # refresh (Box rotates refresh tokens) must not race.
+        self._token_lock = threading.Lock()
         self.store = AccountStore(paths)
         self._mount_procs: dict[str, object] = {}
         #: Info from the last connect (OneDrive drive name/e-mail,
@@ -797,7 +987,7 @@ class AccountManager:
                              limit: int = 500) -> list[str]:
         """Lock/temporary files already in the cloud (item 32)."""
         rclone = self.rclone_bin()
-        cmd = [rclone, "lsf", f"{account.remote}:", "--recursive",
+        cmd = [rclone, "lsf", account_target(account), "--recursive",
                "--files-only", "--config", str(self.paths.rclone_config)]
         for pattern in (".~lock.*#", "**/.~lock.*#", "~$*", "**/~$*"):
             cmd += ["--include", pattern]
@@ -825,7 +1015,7 @@ class AccountManager:
                 continue  # never delete anything but a lock file
             try:
                 res = self.runner(
-                    [rclone, "deletefile", f"{account.remote}:{rel}",
+                    [rclone, "deletefile", account_target(account, rel),
                      "--config", str(self.paths.rclone_config)],
                     timeout=60)
             except (OSError, subprocess.TimeoutExpired):
@@ -847,7 +1037,8 @@ class AccountManager:
                               f"{account.label}: {freed}", account.id)
         return freed
 
-    def validate_remote_access(self, provider: str, remote: str) -> dict:
+    def validate_remote_access(self, provider: str, remote: str,
+                               remote_path: str = "") -> dict:
         """Prove the credentials work (about/lsd), return drive info.
 
         A wrong MEGA password or dead OAuth token therefore never
@@ -855,10 +1046,12 @@ class AccountManager:
         """
         rclone = self.rclone_bin()
         config = ["--config", str(self.paths.rclone_config)]
+        target = f"{remote}:{str(remote_path or '').strip('/')}"
         info: dict = {}
         try:
+            res = None
             if PROVIDERS[provider].get("about_supported"):
-                res = self.runner([rclone, "about", f"{remote}:",
+                res = self.runner([rclone, "about", target,
                                    "--json"] + config, timeout=60)
                 if res.returncode == 0:
                     try:
@@ -867,19 +1060,31 @@ class AccountManager:
                             info["about"] = data
                     except ValueError:
                         pass
-            else:
-                res = self.runner([rclone, "lsd", f"{remote}:",
-                                   "--max-depth", "1"] + config, timeout=60)
-                if res.returncode != 0 and "directory not found" in \
-                        ((res.stdout or "") + (res.stderr or "")).lower():
+            if res is None or (provider == "nas"
+                               and res.returncode != 0):
+                # Some NAS servers answer no "about" but list fine;
+                # a listing is the real proof the credentials work.
+                # (A wrong password fails the listing too.)
+                listed = self.runner([rclone, "lsd", target,
+                                      "--max-depth", "1"] + config,
+                                     timeout=60)
+                if listed.returncode == 0:
+                    res = listed
+                elif provider == "crypt" and "directory not found" in \
+                        ((listed.stdout or "")
+                         + (listed.stderr or "")).lower():
                     # Fresh crypt vault: create the (empty) vault folder,
                     # then verify listing works.
-                    made = self.runner([rclone, "mkdir", f"{remote}:"]
+                    made = self.runner([rclone, "mkdir", target]
                                        + config, timeout=60)
                     if made.returncode == 0:
                         res = self.runner(
-                            [rclone, "lsd", f"{remote}:", "--max-depth", "1"]
+                            [rclone, "lsd", target, "--max-depth", "1"]
                             + config, timeout=60)
+                    else:
+                        res = listed
+                else:
+                    res = listed
         except (OSError, subprocess.TimeoutExpired):
             raise ZsSyncError("err_connect_validation")
         if res.returncode != 0:
@@ -930,7 +1135,8 @@ class AccountManager:
         return info
 
     def _run_connect(self, provider: str, remote: str, plan: dict,
-                     timeout: float, cancel_event=None) -> dict:
+                     timeout: float, cancel_event=None,
+                     backend: str = "", remote_path: str = "") -> dict:
         """Run the config state machine, persist secrets, verify access.
 
         Cleanup deletes only a remote created by this call: a
@@ -941,7 +1147,7 @@ class AccountManager:
         core.harden_config_permissions(self.paths)
         if remote in core.remote_section_names(self.paths.rclone_config):
             raise ZsSyncError("err_remote_exists")
-        backend = PROVIDERS[provider]["backend"]
+        backend = backend or PROVIDERS[provider]["backend"]
         created = False
         try:
             core.run_rclone_config_create(
@@ -980,7 +1186,8 @@ class AccountManager:
                 self._cleanup_remote(rclone, remote)
             raise ZsSyncError("err_connect_cancelled")
         try:
-            info = self.validate_remote_access(provider, remote)
+            info = self.validate_remote_access(provider, remote,
+                                               remote_path)
         except ZsSyncError:
             if created:
                 self._cleanup_remote(rclone, remote)
@@ -989,6 +1196,16 @@ class AccountManager:
             if created:
                 self._cleanup_remote(rclone, remote)
             raise ZsSyncError("err_connect_cancelled")
+        if (plan.get("persist") or {}).get("pin_host_key") == "true":
+            # SFTP trust-on-first-use done: the host key is pinned
+            # in host_keys now; pinning off so a later key change
+            # is refused instead of silently accepted.
+            try:
+                core.set_remote_options(self.paths.rclone_config, remote,
+                                        {"pin_host_key": "false"})
+                core.harden_config_permissions(self.paths)
+            except (OSError, ValueError):
+                self.logger.warning("sftp pin_host_key reset failed")
         return info
 
     def _finish_new_account(self, account: Account, icon_file=None) -> Account:
@@ -1037,7 +1254,8 @@ class AccountManager:
                         user: str = "", password: str = "", twofa: str = "",
                         mount_point=None, timeout: float = 300,
                         icon_file=None, drive_confirm=None,
-                        cancel_event=None) -> Account:
+                        cancel_event=None, nas_protocol: str = "",
+                        nas_address: str = "", nas_path: str = "") -> Account:
         """Connect an account. ``drive_confirm(info) -> bool`` (OneDrive)
         is called with the selected drive's name/e-mail before the
         account is stored; returning False removes the just-created
@@ -1057,17 +1275,33 @@ class AccountManager:
         account_id = unique_account_id(self.store, provider, label)
         remote, orphan = self._unique_remote(
             f"zssync-{provider}-{account_id}")
+        known_hosts = ""
+        if provider == "nas" and str(nas_protocol).lower() == "sftp":
+            candidate = self.paths.home / ".ssh" / "known_hosts"
+            if candidate.is_file():
+                known_hosts = str(candidate)
         try:
-            plan = connect_plan(provider, remote, client_id=client_id,
-                                      client_secret=client_secret, user=user,
-                                      password=password, twofa=twofa)
+            plan = connect_plan(
+                provider, remote, client_id=client_id,
+                client_secret=client_secret, user=user,
+                password=password, twofa=twofa,
+                nas_protocol=nas_protocol, nas_address=nas_address,
+                nas_path=nas_path, known_hosts_file=known_hosts)
+            if provider == "nas":
+                nas_address, _port = normalize_nas_address(
+                    nas_protocol, nas_address)
+                nas_path = _check_nas_path(nas_path)
+                nas_protocol = str(nas_protocol).lower()
         except ValueError as exc:
             raise ZsSyncError("err_connect_failed") from exc
         self.logger.info(
             "connect started provider=%s (own client_id: %s)",
             provider, bool(client_id.strip()))
-        info = self._run_connect(provider, remote, plan, timeout,
-                                 cancel_event=cancel_event)
+        info = self._run_connect(
+            provider, remote, plan, timeout,
+            cancel_event=cancel_event,
+            backend=backend_for(provider, nas_protocol),
+            remote_path=nas_path if provider == "nas" else "")
         self.last_connect_info = dict(info or {})
         if orphan:
             self.last_connect_info["orphan_remote"] = orphan
@@ -1086,8 +1320,51 @@ class AccountManager:
                           remote=remote, mount_point=str(mount),
                           created=time.time(),
                           drive_name=str(info.get("drive_name") or ""),
-                          drive_email=str(info.get("drive_email") or ""))
+                          drive_email=str(info.get("drive_email") or ""),
+                          nas_protocol=nas_protocol if provider == "nas" else "",
+                          nas_address=nas_address if provider == "nas" else "",
+                          nas_path=nas_path if provider == "nas" else "")
         return self._finish_new_account(account, icon_file)
+
+    def test_nas_connection(self, *, nas_protocol: str = "",
+                            nas_address: str = "", nas_path: str = "",
+                            user: str = "", password: str = "",
+                            timeout: float = 60) -> dict:
+        """Test NAS credentials BEFORE anything is saved (1.2.0).
+
+        A temporary remote is created, validated by listing, and
+        always deleted again; no account record is made. Secrets
+        travel as in connect_plan (environment + obscured persist),
+        never in argv or logs. Raises ZsSyncError on failure.
+        """
+        self.logger.info("nas connection test started protocol=%s",
+                         str(nas_protocol).lower())
+        with core.operation_lock(self.paths, "connect", wait=5):
+            remote, _orphan = self._unique_remote("zssync-nas-test")
+            known_hosts = ""
+            if str(nas_protocol).lower() == "sftp":
+                candidate = self.paths.home / ".ssh" / "known_hosts"
+                if candidate.is_file():
+                    known_hosts = str(candidate)
+            try:
+                plan = connect_plan(
+                    "nas", remote, user=user, password=password,
+                    nas_protocol=nas_protocol, nas_address=nas_address,
+                    nas_path=nas_path, known_hosts_file=known_hosts)
+                clean_path = _check_nas_path(nas_path)
+            except ValueError as exc:
+                raise ZsSyncError("err_nas_fields") from exc
+            try:
+                info = self._run_connect(
+                    "nas", remote, plan, timeout,
+                    backend=backend_for("nas", nas_protocol),
+                    remote_path=clean_path)
+            finally:
+                rclone = self.which("rclone")
+                if rclone and remote in core.remote_section_names(
+                        self.paths.rclone_config):
+                    self._cleanup_remote(rclone, remote)
+            return dict(info or {})
 
     def crypt_dependents(self, account_id: str) -> list[Account]:
         """Crypt accounts built on this base (metadata or config)."""
@@ -1116,7 +1393,7 @@ class AccountManager:
         rclone = self.rclone_bin()
         try:
             res = self.runner(
-                [rclone, "lsf", f"{base.remote}:{vault}",
+                [rclone, "lsf", account_target(base, vault),
                  "--max-depth", "1", "--config",
                  str(self.paths.rclone_config)], timeout=60)
         except (OSError, subprocess.TimeoutExpired):
@@ -1181,6 +1458,10 @@ class AccountManager:
                 target = core.remote_option(self.paths.rclone_config,
                                             other.remote, "remote") or ""
                 other_vault = target.split(":", 1)[1] if ":" in target else ""
+            # Legacy target may carry the NAS root prefix.
+            root = (base.nas_path or "").strip("/")
+            if root and other_vault.strip("/").startswith(root + "/"):
+                other_vault = other_vault.strip("/")[len(root) + 1:]
             if (core.normalize_name_key(other_vault.strip("/"))
                     == core.normalize_name_key(vault)):
                 raise ZsSyncError("err_crypt_vault_exists")
@@ -1198,7 +1479,8 @@ class AccountManager:
             plan = connect_plan("crypt", remote, password=password,
                                       password2=password2,
                                       base_remote=base.remote,
-                                      vault_path=vault)
+                                      vault_path=account_remote_path(
+                                          base, vault))
         except ValueError as exc:
             raise ZsSyncError("err_connect_failed") from exc
         info = self._run_connect("crypt", remote, plan, timeout,
@@ -1306,7 +1588,7 @@ class AccountManager:
         if self.is_mounted_account(account):
             return (State.STALE if core.mount_is_stale(account.mount_path)
                     else State.MOUNTED)
-        backend = (PROVIDERS.get(account.provider) or {}).get("backend")
+        backend = backend_for(account.provider, account.nas_protocol)
         if core.remote_exists(self.paths.rclone_config, account.remote, backend):
             return State.CONNECTED
         return State.NOT_CONNECTED
@@ -1357,7 +1639,7 @@ class AccountManager:
             except (OSError, ValueError):
                 pass
             return  # already mounted; never mount twice
-        backend = (PROVIDERS.get(account.provider) or {}).get("backend")
+        backend = backend_for(account.provider, account.nas_protocol)
         if not core.remote_exists(self.paths.rclone_config, account.remote,
                                   backend):
             raise ZsSyncError("err_connect_failed")
@@ -1507,7 +1789,7 @@ class AccountManager:
         if not rclone:
             return None
         try:
-            res = self.runner([rclone, "about", f"{account.remote}:",
+            res = self.runner([rclone, "about", account_target(account),
                                "--config", str(self.paths.rclone_config),
                                "--json"], timeout=30)
         except (OSError, subprocess.TimeoutExpired):
@@ -1822,6 +2104,10 @@ class AccountManager:
         return status, parsed if isinstance(parsed, dict) else None
 
     def _access_token(self, account) -> str | None:
+        with self._token_lock:
+            return self._access_token_locked(account)
+
+    def _access_token_locked(self, account) -> str | None:
         """Valid access token, refreshed (and persisted) if expired.
 
         None when the config has no usable token / no own client to
@@ -1892,7 +2178,7 @@ class AccountManager:
     def _item_stat(self, account, rel) -> dict:
         """ID/IsDir of one item via lsjson --stat (metadata only)."""
         rclone = self.rclone_bin()
-        target = f"{account.remote}:{rel}"
+        target = account_target(account, rel)
         try:
             res = self.runner(
                 [rclone, "lsjson", "--stat", target,
@@ -1912,36 +2198,47 @@ class AccountManager:
         return data
 
 
-    # -- provider thumbnails (item 42) ---------------------------------
+    # -- provider thumbnails (items 42, 64, 65) ------------------------
     # Small preview images from the provider API instead of letting
     # Nemo download the whole file to make one. Drive: files.get
-    # thumbnailLink; OneDrive: Graph thumbnails small url. The URL
-    # comes from an authenticated request for the user's own
-    # account, is fetched over HTTPS without any token in the URL,
-    # capped in size, and accepted only with image magic bytes.
-    # Nothing is written to disk; the UI keeps them in memory.
-    # A Nemo .thumbnailer is deliberately NOT installed: thumbnailer
-    # registration is per MIME type for every folder on the system,
-    # so it would hijack previews outside ZsSync mounts and would
-    # need the account token in a helper process -- neither is
-    # acceptable. Provider thumbnails therefore show in the ZsSync
-    # Files tab; Nemo keeps list view + emblems in cloud folders.
+    # thumbnailLink; OneDrive: Graph thumbnails small/medium url;
+    # Box: files/{id}/thumbnail.png. MEGA/NAS/crypt expose no
+    # provider preview through rclone (MEGA thumbnails are made by
+    # its official clients, not by rclone uploads), so those keep
+    # the generic icon for cloud-only files -- honestly, and the
+    # app still previews already-downloaded/pinned copies locally.
+    #
+    # Item 65 root causes of "a few files good, most not" on every
+    # provider: (1) the access token was read BEFORE the rclone
+    # metadata call that refreshes it, and with rclone's built-in
+    # OAuth client (OneDrive/Box) an expired token cannot be
+    # refreshed here at all -- so after ~1 h every thumbnail
+    # silently failed until the mount happened to refresh the
+    # token; (2) the Drive thumbnailLink was fetched without the
+    # Authorization header private files need (403), so only
+    # public/already-downloaded files showed a preview; (3) the
+    # OneDrive request carried $select=small and the host
+    # allowlist rejected *.sharepoint.com thumbnail hosts;
+    # (4) failed files blocked the head of the prefetch queue
+    # forever (fixed in the app with a failure backoff).
     THUMBNAIL_EXTS = frozenset({
         ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".mp4",
         ".mov", ".mkv", ".avi", ".pdf"})
     _THUMBNAIL_MAX_BYTES = 262_144
-    # Audit 29: deliberately narrow. Drive thumbnails live on
-    # *.googleusercontent.com, OneDrive on *.1drv.com or the
-    # personal tenant host *-my.sharepoint.com. The old broad
-    # .microsoft.com/.live.com/.office.net/*.sharepoint.com
-    # suffixes let any tenant/subdomain serve (and track) the
-    # fetch; a thumbnail that does not match is simply skipped.
-    _THUMBNAIL_HOSTS = (
-        ".googleusercontent.com", ".1drv.com",
-        "-my.sharepoint.com")
+    # Provider-specific thumbnail hosts. The URL always comes from
+    # an authenticated API answer for the user's own account; the
+    # fetch is https-only, size-capped and image-magic checked.
+    # The Authorization header is sent only to the issuing
+    # provider's own thumbnail host (Drive -> googleusercontent)
+    # and stripped whenever a redirect changes host.
+    _THUMBNAIL_HOSTS = {
+        "drive": (".googleusercontent.com",),
+        "onedrive": (".1drv.com", "-my.sharepoint.com"),
+        "box": (),
+    }
 
     @classmethod
-    def _is_thumbnail_url(cls, url) -> bool:
+    def _is_thumbnail_url(cls, url, provider=None) -> bool:
         import urllib.parse
         parts = urllib.parse.urlsplit(str(url or ""))
         host = (parts.hostname or "").lower()
@@ -1949,33 +2246,50 @@ class AccountManager:
             port = parts.port
         except ValueError:
             port = -1
+        suffixes = cls._THUMBNAIL_HOSTS.get(provider or "", ())
+        if not suffixes:
+            suffixes = tuple(
+                suffix for group in cls._THUMBNAIL_HOSTS.values()
+                for suffix in group)
         return (parts.scheme == "https"
                 and not parts.username and not parts.password
                 and port in (None, 443)
                 and any(host.endswith(suffix)
                         and host != suffix.lstrip("-.")
-                        for suffix in cls._THUMBNAIL_HOSTS))
+                        for suffix in suffixes))
 
-    def _thumbnail_redirect_handler(self):
-        """Redirects stay on https thumbnail hosts (audit 11/29)."""
+    def _thumbnail_redirect_handler(self, provider=None,
+                                    original_url=""):
+        """Redirects stay on https provider thumbnail hosts.
+
+        Authorization is stripped whenever the host changes, so
+        the token can never travel to a different host (audit 11).
+        """
+        import urllib.parse
         import urllib.request
         is_thumbnail_url = self._is_thumbnail_url
+        original_host = (urllib.parse.urlsplit(
+            original_url or "").hostname or "").lower()
 
         class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers,
                                  newurl):
-                if not is_thumbnail_url(newurl):
+                if not is_thumbnail_url(newurl, provider):
                     raise ZsSyncError(
                         "err_share_api_failed",
                         detail="thumbnail redirect refused")
                 new = super().redirect_request(
                     req, fp, code, msg, headers, newurl)
-                if new is not None:
-                    # No token is sent, but never forward an
-                    # Authorization header if one ever appears.
+                new_host = (urllib.parse.urlsplit(
+                    newurl or "").hostname or "").lower()
+                if new is not None and new_host != original_host:
                     for key in list(new.headers):
                         if key.lower() == "authorization":
                             del new.headers[key]
+                    for key in list(
+                            getattr(new, "unredirected_hdrs", {})):
+                        if key.lower() == "authorization":
+                            del new.unredirected_hdrs[key]
                 return new
 
         return _CheckedRedirect()
@@ -1988,99 +2302,261 @@ class AccountManager:
                 or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
                 or data[:2] == b"BM")                # BMP
 
-    def _fetch_thumbnail_bytes(self, url: str) -> bytes | None:
+    def _fetch_thumbnail_bytes(self, url: str, provider=None,
+                               token=None) -> bytes | None:
         import urllib.parse
-        if not self._is_thumbnail_url(url):
+        if not self._is_thumbnail_url(url, provider):
             host = (urllib.parse.urlsplit(url or "").hostname
                     or "?")
             self.logger.warning(
-                "thumbnail URL host refused: %s", host)
+                "thumbnail URL host refused provider=%s host=%s",
+                provider, host)
             return None
+        headers = {"Accept": "image/*"}
+        # Only Drive's own thumbnail host gets the Drive token:
+        # private files answer 403 without it (item 65).
+        # OneDrive thumbnail URLs are pre-authenticated (tempauth)
+        # and the Graph token's audience is not SharePoint, so no
+        # header is sent there.
+        if token and provider == "drive":
+            headers["Authorization"] = f"Bearer {token}"
         if self.http_bytes is not None:
-            data = self.http_bytes(url)
+            try:
+                data = self.http_bytes(url, headers)
+            except TypeError:
+                data = self.http_bytes(url)
             if data and len(data) <= self._THUMBNAIL_MAX_BYTES \
                     and self._is_image_bytes(data):
                 return data
             return None
         import urllib.request
         opener = urllib.request.build_opener(
-            self._thumbnail_redirect_handler())
+            self._thumbnail_redirect_handler(provider, url))
         request = urllib.request.Request(
-            url, headers={"Accept": "image/*"}, method="GET")
+            url, headers=headers, method="GET")
         try:
             with opener.open(request, timeout=15) as resp:
-                # Final URL re-checked too: a redirect chain must
-                # end on an https thumbnail host (audit 11).
-                if not self._is_thumbnail_url(resp.geturl()):
+                if not self._is_thumbnail_url(resp.geturl(),
+                                              provider):
                     return None
                 data = resp.read(self._THUMBNAIL_MAX_BYTES + 1)
-        except (OSError, ValueError, ZsSyncError):
+        except Exception as exc:  # HTTPError/OSError/ValueError
+            self.logger.warning(
+                "thumbnail fetch failed provider=%s error=%s",
+                provider, type(exc).__name__)
             return None
         if len(data) > self._THUMBNAIL_MAX_BYTES \
                 or not self._is_image_bytes(data):
             return None
         return data
 
+    def _box_thumbnail_bytes(self, item_id: str, token: str):
+        """Box thumbnail.png bytes, or None (item 64).
+
+        Authenticated GET to the fixed api.box.com host; redirects
+        are never followed (Box answers 302 with a placeholder
+        graphic when it cannot make a thumbnail, and 202 +
+        Retry-After while generating -- retry briefly, then give
+        up honestly). Size-capped, image magic checked, the token
+        travels in the Authorization header only.
+        """
+        import urllib.parse
+        url = ("https://api.box.com/2.0/files/"
+               + urllib.parse.quote(str(item_id), safe="")
+               + "/thumbnail.png?min_width=128&min_height=128"
+                 "&max_width=256&max_height=256")
+        self._validate_api_url(url)
+        if self.http_bytes is not None:
+            try:
+                data = self.http_bytes(
+                    url, {"Authorization": f"Bearer {token}"})
+            except TypeError:
+                data = self.http_bytes(url)
+            if data and len(data) <= self._THUMBNAIL_MAX_BYTES \
+                    and self._is_image_bytes(data):
+                return data
+            return None
+        import urllib.error
+        import urllib.request
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers,
+                                 newurl):
+                return None  # 302 placeholder: not a real thumbnail
+
+        opener = urllib.request.build_opener(_NoRedirect())
+        for _attempt in range(3):
+            request = urllib.request.Request(
+                url, headers={"Accept": "image/png",
+                              "Authorization": f"Bearer {token}"},
+                method="GET")
+            try:
+                with opener.open(request, timeout=15) as resp:
+                    if resp.status != 200:
+                        return None
+                    data = resp.read(self._THUMBNAIL_MAX_BYTES + 1)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 202:
+                    try:
+                        wait = float(exc.headers.get("Retry-After")
+                                     or 1)
+                    except (TypeError, ValueError):
+                        wait = 1.0
+                    time.sleep(max(0.0, min(wait, 2.0)))
+                    continue
+                return None
+            except (OSError, ValueError):
+                return None
+            if len(data) > self._THUMBNAIL_MAX_BYTES \
+                    or not self._is_image_bytes(data):
+                return None
+            return data
+        return None
+
+    def _thumbnail_token(self, account, rel: str):
+        """Usable access token, letting rclone refresh it (item 65).
+
+        With rclone's built-in OAuth client there is no client_id
+        in the config, so _access_token cannot refresh an expired
+        token itself. A metadata-only rclone stat makes rclone
+        refresh and persist the token; then it is re-read. The
+        cloud file itself is never read.
+        """
+        token = self._access_token(account)
+        if token:
+            return token
+        try:
+            self._item_stat(account, rel)
+        except Exception:
+            return None
+        return self._access_token(account)
+
     def provider_thumbnail(self, account, rel: str) -> bytes | None:
         """Small provider preview image for one file, or None.
 
-        Drive/OneDrive only; other providers return None honestly.
+        Drive/OneDrive/Box; other providers return None honestly
+        (MEGA/NAS/crypt have no provider preview via rclone).
         Uses the account's own token in memory (Authorization
-        header to the fixed API host only, never in a URL or log).
+        header to the provider's fixed hosts only, never in a URL
+        or log). One retry after an rclone token refresh on 401.
         """
         rel = str(rel or "").strip("/")
         if not rel or Path(rel).suffix.lower() not in \
                 self.THUMBNAIL_EXTS:
             return None
-        if account.provider not in ("drive", "onedrive"):
-            return None
-        token = self._access_token(account)
-        if not token:
+        if account.provider not in ("drive", "onedrive", "box"):
             return None
         import urllib.parse
-        url = None
-        try:
-            if account.provider == "drive":
-                stat = self._item_stat(account, rel)
-                api = ("https://www.googleapis.com/drive/v3/files/"
-                       + urllib.parse.quote(str(stat["ID"]), safe="")
-                       + "?fields=thumbnailLink")
-                status, data = self._api_request("GET", api,
-                                                 token=token)
-                if status == 200 and data:
-                    url = str(data.get("thumbnailLink") or "") or None
-                    if url and "=" in url.rsplit("/", 1)[-1]:
-                        # Ask for a small rendition (=s128).
-                        url = url.rsplit("=", 1)[0] + "=s128"
-            else:
-                api = (self._onedrive_item_url(account, rel)
-                       + "/thumbnails?$select=small")
-                status, data = self._api_request("GET", api,
-                                                 token=token)
-                if status == 200 and data:
-                    values = data.get("value") or []
-                    if values and isinstance(values[0], dict):
-                        small = values[0].get("small") or {}
-                        url = str(small.get("url") or "") or None
-        except Exception:
-            self.logger.warning(
-                "provider thumbnail lookup failed provider=%s",
-                account.provider)
-            return None
-        if not url:
-            return None
-        return self._fetch_thumbnail_bytes(url)
+        for attempt in range(2):
+            # Attempt 0: stored token. Attempt 1 (after a 401) or
+            # no stored token: let rclone refresh it via a
+            # metadata-only stat first (item 65).
+            token = self._access_token(account) if not attempt \
+                else None
+            if not token:
+                token = self._thumbnail_token(account, rel)
+            if not token:
+                self.logger.warning(
+                    "thumbnail: no usable token provider=%s",
+                    account.provider)
+                return None
+            url = None
+            status = None
+            try:
+                if account.provider == "drive":
+                    stat = self._item_stat(account, rel)
+                    api = ("https://www.googleapis.com/drive/v3/files/"
+                           + urllib.parse.quote(str(stat["ID"]),
+                                                safe="")
+                           + "?fields=thumbnailLink,hasThumbnail"
+                             "&supportsAllDrives=true")
+                    status, data = self._api_request(
+                        "GET", api, token)
+                    if status == 200 and data:
+                        url = str(data.get("thumbnailLink")
+                                  or "") or None
+                        if url and "=" in url.rsplit("/", 1)[-1]:
+                            # Ask for a small rendition (=s128).
+                            url = url.rsplit("=", 1)[0] + "=s128"
+                elif account.provider == "box":
+                    item_id, item_type = self._box_item(account, rel)
+                    if item_type != "file":
+                        return None
+                    data = self._box_thumbnail_bytes(item_id, token)
+                    if data or attempt:
+                        return data
+                    continue  # maybe a stale token: refresh+retry
+                else:
+                    api = (self._onedrive_item_url(account, rel)
+                           + "/thumbnails")
+                    status, data = self._api_request(
+                        "GET", api, token)
+                    if status == 200 and data:
+                        for entry in data.get("value") or []:
+                            if not isinstance(entry, dict):
+                                continue
+                            for size in ("small", "medium"):
+                                cand = entry.get(size) or {}
+                                if isinstance(cand, dict) \
+                                        and cand.get("url"):
+                                    url = str(cand["url"])
+                                    break
+                            if url:
+                                break
+            except Exception:
+                self.logger.warning(
+                    "provider thumbnail lookup failed provider=%s",
+                    account.provider)
+                return None
+            if status == 401 and attempt == 0:
+                continue  # rclone refresh, then one honest retry
+            if status not in (None, 200):
+                self.logger.warning(
+                    "thumbnail lookup status provider=%s status=%s",
+                    account.provider, status)
+                return None
+            if not url:
+                return None
+            data = self._fetch_thumbnail_bytes(
+                url, account.provider, token)
+            if data or attempt:
+                return data
+            # Stale-token 403 looks exactly like "no thumbnail";
+            # one retry after an rclone token refresh (item 65).
+        return None
 
     def provider_thumbnails(self, account, rels, limit: int = 60) -> dict:
-        """{rel: image bytes} for up to ``limit`` files, best effort."""
+        """{rel: image bytes} for up to ``limit`` files, best effort.
+
+        4-way parallel (item 65): sequentially, 60 files each
+        needing a stat + API call + fetch could take minutes, so
+        a photo folder filled painfully slowly. Bounded, and the
+        token refresh itself is lock-guarded.
+        """
+        rels = list(rels)[:max(0, int(limit))]
         out = {}
-        for rel in list(rels)[:max(0, int(limit))]:
+        if not rels:
+            return out
+
+        def one(rel):
             try:
-                data = self.provider_thumbnail(account, rel)
+                return rel, self.provider_thumbnail(account, rel)
             except Exception:
-                data = None
+                return rel, None
+
+        if len(rels) <= 4:
+            results = [one(rel) for rel in rels]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(one, rels))
+        for rel, data in results:
             if data:
                 out[rel] = data
+        if rels:
+            self.logger.info(
+                "thumbnails provider=%s requested=%d fetched=%d",
+                account.provider, len(rels), len(out))
         return out
 
     def _api_fail(self, provider, status, data):
@@ -2528,7 +3004,7 @@ class AccountManager:
 
     def _rclone_public_link(self, account, rel) -> str:
         rclone = self.rclone_bin()
-        target = f"{account.remote}:{rel}"
+        target = account_target(account, rel)
         try:
             res = self.runner([rclone, "link", target,
                                "--config",

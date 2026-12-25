@@ -273,7 +273,7 @@ class TestResources44(unittest.TestCase):
         self.assertIn('"GOGC": "50"', accounts_src)
 
     def test_version_058(self):
-        self.assertEqual(core.__version__, "1.1.2")
+        self.assertEqual(core.__version__, "1.2.1")
 
 
 if __name__ == "__main__":
