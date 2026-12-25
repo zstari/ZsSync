@@ -1,0 +1,135 @@
+# ZsSync automatic release / ZsSync automatikus kiadás
+#
+# Pushing a v* tag (for example v1.2.0) builds the .deb from the tagged
+# source and publishes a GitHub release with the package and its SHA256
+# checksum attached. The tag must match the program version exactly;
+# a mismatch stops the workflow before anything is published.
+# It can also be started by hand (workflow_dispatch) for an existing
+# tag, to test or re-run a release.
+#
+# Egy v* címke (például v1.2.0) létrehozásakor a címkézett forrásból
+# megépül a .deb csomag, és GitHub release készül a csomaggal és az
+# SHA256 ellenőrzőösszegével. A címkének pontosan egyeznie kell a
+# programverzióval; eltérésnél a munkafolyamat publikálás előtt
+# hibával megáll. Kézzel is indítható (workflow_dispatch) meglévő
+# címkére, teszteléshez vagy újrafuttatáshoz.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (for example v1.2.0) / Meglévő címke a kiadáshoz (például v1.2.0)"
+        required: true
+        type: string
+
+# Only the permission the release step needs. / Csak a release lépéshez
+# szükséges jogosultság.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out the tagged source / A címkézett forrás letöltése
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Python / Python beállítása
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tag must match the program version / A címke egyezzen a programverzióval
+        run: |
+          set -eu
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Error: tag '$TAG' is not a version tag (expected vX.Y.Z). / Hiba: a '$TAG' címke nem verziócímke (vX.Y.Z kell)." >&2; exit 1 ;;
+          esac
+          version="${TAG#v}"
+          core_version="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' zssync_core.py | head -1)"
+          deb_version="$(sed -n 's/^VERSION="\([^"]*\)".*/\1/p' packaging/build_deb.sh | head -1)"
+          echo "tag=$TAG version=$version core=$core_version build_deb=$deb_version"
+          if [ "$version" != "$core_version" ] || [ "$version" != "$deb_version" ]; then
+            echo "Error: tag version $version does not match program version (core $core_version, build_deb $deb_version). Nothing published. / Hiba: a címke verziója ($version) nem egyezik a programverzióval (core $core_version, build_deb $deb_version). Semmi nem publikálódott." >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install icon renderer / Ikonrenderelő telepítése
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin >/dev/null
+          rsvg-convert --version
+
+      - name: Fetch pinned rclone (SHA256 verified) / Rögzített rclone letöltése (SHA256 ellenőrzéssel)
+        run: ./fetch-rclone.sh
+
+      - name: Generate PNG icons / PNG ikonok generálása
+        run: python3 tools/make-icons.py --force
+
+      - name: Run the test suite / Tesztek futtatása
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build the .deb package / A .deb csomag építése
+        run: |
+          set -eu
+          ./packaging/build_deb.sh
+          deb="packaging/zssync_${VERSION}_amd64.deb"
+          test -f "$deb"
+          dpkg-deb --field "$deb" Package Version Architecture
+          (cd packaging && sha256sum "zssync_${VERSION}_amd64.deb" > "zssync_${VERSION}_amd64.deb.sha256")
+          cat "packaging/zssync_${VERSION}_amd64.deb.sha256"
+
+      - name: Create the GitHub release / GitHub release létrehozása
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          deb="packaging/zssync_${VERSION}_amd64.deb"
+          sum="packaging/zssync_${VERSION}_amd64.deb.sha256"
+          notes="$(mktemp)"
+          cat > "$notes" <<EOF
+          ## ZsSync ${VERSION}
+
+          Cloud sync for Linux: Google Drive, OneDrive, MEGA and Box in the
+          file manager, files on demand, Hungarian/English interface.
+
+          Install: download \`zssync_${VERSION}_amd64.deb\` and open it, or
+          use the update button inside ZsSync. Verify the download with the
+          attached SHA256 checksum file.
+
+          ---
+
+          Felhőszinkron Linuxra: Google Drive, OneDrive, MEGA és Box a
+          fájlkezelőben, files on demand, magyar/angol felület.
+
+          Telepítés: töltsd le a \`zssync_${VERSION}_amd64.deb\` fájlt és
+          nyisd meg, vagy használd a ZsSync frissítésgombját. A letöltést a
+          csatolt SHA256 ellenőrzőösszeg-fájllal ellenőrizheted.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading assets (clobber). / A $TAG release már létezik; az assetek feltöltése felülírással."
+            gh release upload "$TAG" "$deb" "$sum" --clobber
+          else
+            gh release create "$TAG" "$deb" "$sum" \
+              --title "ZsSync ${VERSION}" \
+              --notes-file "$notes" \
+              --verify-tag
+          fi
+          gh release view "$TAG" --json url --jq .url
