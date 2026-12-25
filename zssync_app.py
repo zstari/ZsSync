@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.2.1).
+"""ZsSync PyQt6 interface (1.2.2).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -1602,12 +1602,19 @@ def record_thumbnail_attempts(paths, account, rows, thumbs,
             if attempts.pop(target, None) is not None:
                 changed = True
         else:
-            attempts[target] = now
+            attempts[target] = [now, core.__version__]
             changed = True
     # Prune ancient entries so the file cannot grow forever.
     cutoff = now - 7 * 24 * 3600
+    def _attempt_time(v):
+        if isinstance(v, (int, float)):
+            return v
+        if isinstance(v, list) and v and \
+                isinstance(v[0], (int, float)):
+            return v[0]
+        return None
     pruned = {k: v for k, v in attempts.items()
-              if isinstance(v, (int, float)) and v >= cutoff}
+              if (_attempt_time(v) or 0) >= cutoff}
     if pruned != attempts:
         attempts, changed = pruned, True
     if changed:
@@ -1767,16 +1774,21 @@ def missing_custom_icon_rows(paths, account, rows, *, now=None) -> list:
                 _custom_icon_digest(account, rel, row[3], row[4]):
             continue
         last = attempts.get(target)
-        if isinstance(last, (int, float)) \
-                and now - last < THUMBNAIL_RETRY_SECONDS:
+        last_time = last[0] if isinstance(last, list) and last \
+            else last
+        last_version = last[1] if isinstance(last, list) \
+            and len(last) > 1 else None
+        if isinstance(last_time, (int, float)) \
+                and last_version == core.__version__ \
+                and now - last_time < THUMBNAIL_RETRY_SECONDS:
             continue
         missing.append(row)
     return missing
 
 
-def scan_mount_image_rows(account, *, max_entries: int = 3000,
-                          max_depth: int = 6,
-                          max_rows: int = 300) -> list:
+def scan_mount_image_rows(account, *, max_entries: int = 20000,
+                          max_depth: int = 8,
+                          max_rows: int = 3000) -> list:
     """Image files under the mount, metadata only (item 64).
 
     Breadth-first scandir like the emblem walk; reads no file
@@ -6401,7 +6413,7 @@ class MainWindow(QMainWindow):
 
     # -- emblems ------------------------------------------------------------------
     def _refresh_emblems_async(self, account, *, syncing=frozenset(),
-                               errors=frozenset(), max_entries: int = 1000):
+                               errors=frozenset(), max_entries: int = 5000):
         """Place/refresh Nemo emblems for a mounted account (worker).
 
         Metadata only (apply_emblems never reads file contents), so
@@ -6508,7 +6520,7 @@ class MainWindow(QMainWindow):
         if self._battery_paused or getattr(self, "_sleeping", False):
             return
         for acc in list(self._accounts):
-            self._refresh_emblems_async(acc, max_entries=1000)
+            self._refresh_emblems_async(acc, max_entries=5000)
 
     # -- account actions ---------------------------------------------------------
     def _open_wizard(self):

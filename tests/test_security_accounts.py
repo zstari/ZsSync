@@ -434,11 +434,14 @@ class TestApiRequestAndThumbnails(Base):
     def test_thumbnail_host_list_narrow(self):
         ok = ("https://lh3.googleusercontent.com/thumb",
               "https://abc.files.1drv.com/thumb",
-              "https://pelda-my.sharepoint.com/thumb")
+              "https://pelda-my.sharepoint.com/thumb",
+              "https://westeurope1-mediap.svc.ms/transform/thumb")
         bad = ("https://login.microsoft.com/thumb",
                "https://onedrive.live.com/thumb",
                "https://tenant.sharepoint.com/thumb",
                "https://res.office.net/thumb",
+               "https://svc.ms/thumb",
+               "https://evil.svc.ms/thumb",
                "http://lh3.googleusercontent.com/thumb",
                "https://evil.example/thumb")
         for url in ok:

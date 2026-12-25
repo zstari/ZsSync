@@ -217,7 +217,7 @@ class InstallerTest(unittest.TestCase):
 
 class UiWiringTest(unittest.TestCase):
     def test_version_and_bilingual_strings(self):
-        self.assertEqual(core.__version__, "1.2.1")
+        self.assertEqual(core.__version__, "1.2.2")
         for lang, install, not_now in (
                 ("hu", "Telepítés", "Most nem"),
                 ("en", "Install", "Not now")):

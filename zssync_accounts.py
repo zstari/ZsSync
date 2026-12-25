@@ -2198,7 +2198,7 @@ class AccountManager:
         return data
 
 
-    # -- provider thumbnails (items 42, 64, 65) ------------------------
+    # -- provider thumbnails (items 42, 64, 65, 66) --------------------
     # Small preview images from the provider API instead of letting
     # Nemo download the whole file to make one. Drive: files.get
     # thumbnailLink; OneDrive: Graph thumbnails small/medium url;
@@ -2231,9 +2231,18 @@ class AccountManager:
     # The Authorization header is sent only to the issuing
     # provider's own thumbnail host (Drive -> googleusercontent)
     # and stripped whenever a redirect changes host.
+    # OneDrive/SharePoint serves Graph thumbnail URLs from the
+    # regional Microsoft media hosts *-mediap.svc.ms (live log
+    # 2026-12-25, item 66: westeurope1-mediap.svc.ms was refused,
+    # so no OneDrive preview ever arrived). Only that narrow
+    # suffix is allowed -- never a bare .svc.ms or tenant host.
+    # "=host" entries match that exact host only (Drive fallback
+    # thumbnail endpoint and the Docs/PDF thumbnail feeder).
     _THUMBNAIL_HOSTS = {
-        "drive": (".googleusercontent.com",),
-        "onedrive": (".1drv.com", "-my.sharepoint.com"),
+        "drive": (".googleusercontent.com", "=drive.google.com",
+                  "=docs.google.com"),
+        "onedrive": (".1drv.com", "-my.sharepoint.com",
+                     "-mediap.svc.ms"),
         "box": (),
     }
 
@@ -2254,7 +2263,8 @@ class AccountManager:
         return (parts.scheme == "https"
                 and not parts.username and not parts.password
                 and port in (None, 443)
-                and any(host.endswith(suffix)
+                and any(host == suffix[1:] if suffix.startswith("=")
+                        else host.endswith(suffix)
                         and host != suffix.lstrip("-.")
                         for suffix in suffixes))
 
@@ -2312,23 +2322,42 @@ class AccountManager:
                 "thumbnail URL host refused provider=%s host=%s",
                 provider, host)
             return None
-        headers = {"Accept": "image/*"}
-        # Only Drive's own thumbnail host gets the Drive token:
-        # private files answer 403 without it (item 65).
+        # Only Drive's own thumbnail hosts get the Drive token:
+        # private files answer 403 without it (item 65). But a
+        # thumbnailLink is also a short-lived pre-authenticated
+        # URL, and live Drive previews still failed with the
+        # header alone (item 66), so Drive tries with the header
+        # first and without it second -- same URL, same caps.
         # OneDrive thumbnail URLs are pre-authenticated (tempauth)
         # and the Graph token's audience is not SharePoint, so no
         # header is sent there.
+        variants = [{"Accept": "image/*"}]
         if token and provider == "drive":
-            headers["Authorization"] = f"Bearer {token}"
+            variants = [{"Accept": "image/*",
+                         "Authorization": f"Bearer {token}"},
+                        {"Accept": "image/*"}]
+        for headers in variants:
+            data = self._fetch_thumbnail_once(url, provider, headers)
+            if data:
+                return data
+        return None
+
+    def _fetch_thumbnail_once(self, url, provider, headers):
         if self.http_bytes is not None:
             try:
                 data = self.http_bytes(url, headers)
             except TypeError:
                 data = self.http_bytes(url)
+            except Exception as exc:
+                self.logger.warning(
+                    "thumbnail fetch failed provider=%s error=%s",
+                    provider, type(exc).__name__)
+                return None
             if data and len(data) <= self._THUMBNAIL_MAX_BYTES \
                     and self._is_image_bytes(data):
                 return data
             return None
+        import urllib.error
         import urllib.request
         opener = urllib.request.build_opener(
             self._thumbnail_redirect_handler(provider, url))
@@ -2340,7 +2369,13 @@ class AccountManager:
                                               provider):
                     return None
                 data = resp.read(self._THUMBNAIL_MAX_BYTES + 1)
-        except Exception as exc:  # HTTPError/OSError/ValueError
+        except urllib.error.HTTPError as exc:
+            # Status only, never the URL: it can carry tempauth.
+            self.logger.warning(
+                "thumbnail fetch failed provider=%s status=%s",
+                provider, exc.code)
+            return None
+        except Exception as exc:  # OSError/ValueError/...
             self.logger.warning(
                 "thumbnail fetch failed provider=%s error=%s",
                 provider, type(exc).__name__)
@@ -2396,6 +2431,10 @@ class AccountManager:
                         return None
                     data = resp.read(self._THUMBNAIL_MAX_BYTES + 1)
             except urllib.error.HTTPError as exc:
+                if exc.code != 202:
+                    self.logger.warning(
+                        "thumbnail fetch failed provider=box "
+                        "status=%s", exc.code)
                 if exc.code == 202:
                     try:
                         wait = float(exc.headers.get("Retry-After")
@@ -2461,6 +2500,7 @@ class AccountManager:
                     account.provider)
                 return None
             url = None
+            drive_fallbacks = []
             status = None
             try:
                 if account.provider == "drive":
@@ -2475,9 +2515,22 @@ class AccountManager:
                     if status == 200 and data:
                         url = str(data.get("thumbnailLink")
                                   or "") or None
-                        if url and "=" in url.rsplit("/", 1)[-1]:
-                            # Ask for a small rendition (=s128).
-                            url = url.rsplit("=", 1)[0] + "=s128"
+                        if url:
+                            drive_fallbacks.append(url)
+                            if "=" in url.rsplit("/", 1)[-1]:
+                                # Ask for a small rendition.
+                                url = url.rsplit("=", 1)[0] \
+                                    + "=s128"
+                        # Fallback (item 66): Drive's own
+                        # thumbnail endpoint by file id, fetched
+                        # with the same host/size/format checks;
+                        # a login page answer is rejected by the
+                        # image-magic check, never shown.
+                        drive_fallbacks.append(
+                            "https://drive.google.com/thumbnail?id="
+                            + urllib.parse.quote(
+                                str(stat["ID"]), safe="")
+                            + "&sz=w256")
                 elif account.provider == "box":
                     item_id, item_type = self._box_item(account, rel)
                     if item_type != "file":
@@ -2515,10 +2568,17 @@ class AccountManager:
                     "thumbnail lookup status provider=%s status=%s",
                     account.provider, status)
                 return None
-            if not url:
+            if not url and not drive_fallbacks:
                 return None
-            data = self._fetch_thumbnail_bytes(
-                url, account.provider, token)
+            data = None
+            for cand in [url] + [c for c in drive_fallbacks
+                                 if c != url]:
+                if not cand:
+                    continue
+                data = self._fetch_thumbnail_bytes(
+                    cand, account.provider, token)
+                if data:
+                    break
             if data or attempt:
                 return data
             # Stale-token 403 looks exactly like "no thumbnail";

@@ -639,10 +639,13 @@ def emblem_state(*, pinned: bool, cached: bool, syncing: bool,
     return "cloud"
 
 
+EMBLEM_STATE_TTL_SECONDS = 6 * 3600
+
+
 def apply_emblems(paths: Paths, account: Account, *, runner=None,
                   which=None, syncing=frozenset(), errors=frozenset(),
-                  shared=None, max_entries: int = 1000,
-                  max_depth: int = 3) -> int:
+                  shared=None, max_entries: int = 5000,
+                  max_depth: int = 8, _healed: bool = False) -> int:
     """Set Nemo emblems under the mount from metadata only.
 
     Does not check that the account is mounted (the caller decides);
@@ -688,17 +691,34 @@ def apply_emblems(paths: Paths, account: Account, *, runner=None,
             try:
                 rel = path.relative_to(root).as_posix()
                 is_dir = entry.is_dir(follow_symlinks=False)
-                size = None if is_dir else entry.stat(
-                    follow_symlinks=False).st_size
+                stat = entry.stat(follow_symlinks=False)
+                size = None if is_dir else stat.st_size
             except (ValueError, OSError):
                 continue
-            jobs.append((path, rel, is_dir, size))
+            jobs.append((path, rel, is_dir, size, stat.st_mtime))
             if is_dir and depth < max_depth:
                 subdirs.append((path, depth + 1))
         queue.extend(subdirs)
 
+    # Item 66: the old 1000-entry / depth-3 walk starved deeper
+    # photo folders on big drives (no emblem, and the thumbnail
+    # scan starved the same way). The walk is wider/deeper now;
+    # unchanged entries skip the gio subprocess via a small state
+    # file (signature + timestamp, reapplied after the TTL so a
+    # cleared gvfs metadata database heals itself).
+    state_file = paths.data_dir / "emblem-state.json"
+    try:
+        emblem_state_cache = json.loads(
+            state_file.read_text(encoding="utf-8"))
+        if not isinstance(emblem_state_cache, dict):
+            emblem_state_cache = {}
+    except (OSError, ValueError):
+        emblem_state_cache = {}
+    now = time.time()
+    state_dirty = []
+
     def apply_one(job) -> bool:
-        path, rel, is_dir, size = job
+        path, rel, is_dir, size, mtime = job
         pin_state = pins.pin_state(account.id, rel)
         state = emblem_state(
             pinned=pin_state == "complete",
@@ -709,6 +729,13 @@ def apply_emblems(paths: Paths, account: Account, *, runner=None,
         names = [EMBLEMS[state]]
         if rel in shared and state != "shared":
             names.append(EMBLEMS["shared"])
+        signature = "|".join(names) + f"|{size}|{mtime}|{is_dir}"
+        cached = emblem_state_cache.get(str(path))
+        if isinstance(cached, list) and len(cached) == 2 \
+                and cached[0] == signature \
+                and isinstance(cached[1], (int, float)) \
+                and now - cached[1] < EMBLEM_STATE_TTL_SECONDS:
+            return True  # already applied, unchanged: no gio call
         ok = False
         try:
             res = runner([gio, "set", "-t", "stringv", str(path),
@@ -733,6 +760,9 @@ def apply_emblems(paths: Paths, account: Account, *, runner=None,
                            timeout=5)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+        if ok:
+            emblem_state_cache[str(path)] = [signature, now]
+            state_dirty.append(True)
         return ok
 
     if len(jobs) <= 8:
@@ -741,6 +771,19 @@ def apply_emblems(paths: Paths, account: Account, *, runner=None,
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=4) as pool:
             updated = sum(1 for ok in pool.map(apply_one, jobs) if ok)
+    if state_dirty:
+        cutoff = now - 7 * 24 * 3600
+        pruned = {k: v for k, v in emblem_state_cache.items()
+                  if isinstance(v, list) and len(v) == 2
+                  and isinstance(v[1], (int, float))
+                  and v[1] >= cutoff}
+        try:
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            core._atomic_write(
+                state_file,
+                json.dumps(pruned, indent=1) + "\n", 0o600)
+        except Exception:
+            logger.warning("emblem state save failed")
     if jobs and not updated:
         # gio metadata writes can fail silently in effect (no
         # gvfs-metadata daemon, unsupported mount): previously the
@@ -757,6 +800,20 @@ def apply_emblems(paths: Paths, account: Account, *, runner=None,
                           str(path)], timeout=5)
             if (res.returncode == 0 and "attributes:" in (res.stdout or "")
                     and "emblem-zssync" not in (res.stdout or "")):
+                if not _healed and emblem_state_cache:
+                    # Metadata database was cleared under our
+                    # state cache: forget it and reapply once.
+                    logger.warning(
+                        "emblem readback empty, reapplying")
+                    try:
+                        state_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    return apply_emblems(
+                        paths, account, runner=runner, which=which,
+                        syncing=syncing, errors=errors,
+                        shared=shared, max_entries=max_entries,
+                        max_depth=max_depth, _healed=True)
                 logger.warning("emblem readback empty for %s", path)
                 raise core.ZsSyncError("emblem_unavailable")
         except (OSError, subprocess.TimeoutExpired):

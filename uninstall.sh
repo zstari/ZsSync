@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ZsSync uninstaller 1.2.1 / ZsSync eltávolító 1.2.1
+# ZsSync uninstaller 1.2.2 / ZsSync eltávolító 1.2.2
 #
 # Unmounts every account, removes only ZsSync's own installed files
 # (program, launcher, desktop entry, autostart, icons, emblem icons,

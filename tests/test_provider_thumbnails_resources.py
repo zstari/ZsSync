@@ -166,8 +166,19 @@ class TestProviderThumbnails42(unittest.TestCase):
             mgr._item_stat = lambda a, rel: {"ID": "x"}
             mgr.http = lambda *a: (200, {
                 "thumbnailLink": "https://evil.example.com/x=s220"})
-            mgr.http_bytes = lambda url: JPEG
-            self.assertIsNone(mgr.provider_thumbnail(account, "f.jpg"))
+            fetched = []
+            mgr.http_bytes = lambda url, headers=None: \
+                fetched.append(url) or JPEG
+            # The foreign thumbnailLink is never fetched; the
+            # Drive fallback endpoint (item 66) may still answer.
+            self.assertEqual(
+                mgr.provider_thumbnail(account, "f.jpg"), JPEG)
+            self.assertTrue(fetched)
+            self.assertTrue(all(
+                "evil.example.com" not in u for u in fetched))
+            self.assertTrue(any(
+                u.startswith("https://drive.google.com/thumbnail?")
+                for u in fetched))
             mgr.http = lambda *a: (200, {
                 "thumbnailLink":
                 "https://lh3.googleusercontent.com/x=s220"})
@@ -273,7 +284,7 @@ class TestResources44(unittest.TestCase):
         self.assertIn('"GOGC": "50"', accounts_src)
 
     def test_version_058(self):
-        self.assertEqual(core.__version__, "1.2.1")
+        self.assertEqual(core.__version__, "1.2.2")
 
 
 if __name__ == "__main__":

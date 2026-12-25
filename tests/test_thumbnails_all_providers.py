@@ -244,5 +244,234 @@ class ParallelThumbnails65(unittest.TestCase):
             self.assertEqual(len(out), 5)
 
 
+class OneDriveMediaHost66(unittest.TestCase):
+    """Item 66: live log 2026-12-25, 1.2.1 -- OneDrive Graph
+    thumbnail URLs come from *-mediap.svc.ms and were refused."""
+
+    def test_mediap_host_allowed_narrowly(self):
+        ok = ("https://westeurope1-mediap.svc.ms/transform/thumbnail"
+              "?provider=spo&width=176",
+              "https://southcentralus1-mediap.svc.ms/transform/x")
+        bad = ("https://svc.ms/transform/x",
+               "https://evil.svc.ms/transform/x",
+               "https://westeurope1-mediap.svc.ms.evil.example/x",
+               "https://westeurope1-mediap.svc.ms@evil.example/x",
+               "http://westeurope1-mediap.svc.ms/transform/x",
+               "https://westeurope1-mediap.svc.ms:8443/x")
+        for url in ok:
+            self.assertTrue(
+                acc.AccountManager._is_thumbnail_url(url, "onedrive"),
+                url)
+        for url in bad:
+            self.assertFalse(
+                acc.AccountManager._is_thumbnail_url(url, "onedrive"),
+                url)
+        # Provider-scoped: the Microsoft media host is not a
+        # Drive/Box thumbnail host.
+        self.assertFalse(acc.AccountManager._is_thumbnail_url(
+            ok[0], "drive"))
+
+    def test_mediap_thumbnail_fetched_without_token_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _p, mgr, account = make_manager(Path(tmp), "onedrive")
+            mgr._access_token = lambda a: "SECRET-TOKEN"
+            mgr.http = lambda *a: (200, {"value": [{"small": {
+                "url": "https://westeurope1-mediap.svc.ms/transform/"
+                       "thumbnail?provider=spo&tempauth=abc"}}]})
+            seen = {}
+
+            def fetch(url, headers):
+                seen["url"] = url
+                seen["headers"] = headers
+                return JPEG
+            mgr.http_bytes = fetch
+            self.assertEqual(
+                mgr.provider_thumbnail(account, "foto.jpg"), JPEG)
+            # Pre-authenticated URL: no Authorization header, and
+            # the token never appears in the fetched URL.
+            self.assertNotIn("Authorization", seen["headers"])
+            self.assertNotIn("SECRET-TOKEN", seen["url"])
+
+    def test_mediap_redirect_stays_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _p, mgr, account = make_manager(Path(tmp), "onedrive")
+            handler = mgr._thumbnail_redirect_handler(
+                "onedrive",
+                "https://westeurope1-mediap.svc.ms/transform/x")
+            import urllib.request
+            req = urllib.request.Request(
+                "https://westeurope1-mediap.svc.ms/transform/x",
+                headers={"Authorization": "Bearer SECRET"},
+                method="GET")
+            # Redirect to another allowed Microsoft host strips
+            # Authorization; redirect off the allowlist is refused.
+            new = handler.redirect_request(
+                req, None, 302, "Found", {},
+                "https://public.dm.files.1drv.com/t.jpg")
+            self.assertNotIn("Authorization", new.headers)
+            with self.assertRaises(core.ZsSyncError):
+                handler.redirect_request(
+                    req, None, 302, "Found", {},
+                    "https://evil.example/track")
+
+
+
+class DriveThumbnail66(unittest.TestCase):
+    """Item 66: live Drive photo folder, generic icons only."""
+
+    def test_auth_header_failure_retries_without_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _p, mgr, account = make_manager(Path(tmp), "drive")
+            mgr._access_token = lambda a: "SECRET-TOKEN"
+            mgr._item_stat = lambda a, rel: {"ID": "file123"}
+            mgr.http = lambda *a: (200, {
+                "thumbnailLink":
+                "https://lh3.googleusercontent.com/abc=s220"})
+            calls = []
+
+            def fetch(url, headers):
+                calls.append((url, dict(headers)))
+                if "Authorization" in headers:
+                    return b"<html>403</html>"
+                return JPEG
+            mgr.http_bytes = fetch
+            self.assertEqual(
+                mgr.provider_thumbnail(account, "foto.jpg"), JPEG)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("Authorization", calls[0][1])
+            self.assertNotIn("Authorization", calls[1][1])
+            self.assertTrue(all(
+                "SECRET-TOKEN" not in u for u, _h in calls))
+
+    def test_fallback_endpoint_when_link_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _p, mgr, account = make_manager(Path(tmp), "drive")
+            mgr._access_token = lambda a: "SECRET-TOKEN"
+            mgr._item_stat = lambda a, rel: {"ID": "file123"}
+            mgr.http = lambda *a: (200, {"hasThumbnail": False})
+            calls = []
+
+            def fetch(url, headers):
+                calls.append(url)
+                return JPEG
+            mgr.http_bytes = fetch
+            self.assertEqual(
+                mgr.provider_thumbnail(account, "foto.jpg"), JPEG)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(calls[0].startswith(
+                "https://drive.google.com/thumbnail?id=file123"))
+
+    def test_drive_exact_hosts_only(self):
+        ok = ("https://drive.google.com/thumbnail?id=x&sz=w256",
+              "https://docs.google.com/feeds/vt?id=x",
+              "https://lh3.googleusercontent.com/a=s128")
+        bad = ("https://evil.drive.google.com/thumbnail?id=x",
+               "https://drive.google.com.evil.example/thumbnail",
+               "https://google.com/thumbnail?id=x")
+        for url in ok:
+            self.assertTrue(
+                acc.AccountManager._is_thumbnail_url(url, "drive"),
+                url)
+        for url in bad:
+            self.assertFalse(
+                acc.AccountManager._is_thumbnail_url(url, "drive"),
+                url)
+        # Drive hosts are not OneDrive thumbnail hosts.
+        self.assertFalse(acc.AccountManager._is_thumbnail_url(
+            ok[0], "onedrive"))
+
+
+class ScanAndEmblemStarvation66(unittest.TestCase):
+    """Item 66: caps starved deep photo folders on big drives."""
+
+    def test_scan_reaches_beyond_old_caps(self):
+        try:
+            import zssync_app as app
+        except Exception:
+            self.skipTest("PyQt6 unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _p, _mgr, account = make_manager(root, "drive")
+            mount = Path(account.mount_point)
+            # 350 images in a shallow folder (old cap: 300 rows)
+            shallow = mount / "aaa"
+            shallow.mkdir(parents=True)
+            for i in range(350):
+                (shallow / f"f{i:03d}.jpg").write_bytes(b"x")
+            deep = mount / "zzz" / "a" / "b" / "c" / "d" / "e"
+            deep.mkdir(parents=True)
+            (deep / "deep.jpg").write_bytes(b"x")
+            rows = app.scan_mount_image_rows(account)
+            rels = [row[1] for row in rows]
+            self.assertIn("zzz/a/b/c/d/e/deep.jpg", rels)
+            self.assertGreater(len(rows), 350)
+
+    def test_emblems_deep_and_cached_skip(self):
+        import zssync_sync as sync
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths, _mgr, account = make_manager(root, "drive")
+            mount = Path(account.mount_point)
+            deep = mount / "a" / "b" / "c" / "d" / "e"
+            deep.mkdir(parents=True)
+            (deep / "deep.jpg").write_bytes(b"x")
+            calls = []
+
+            def runner(cmd, input_text=None, timeout=None, env=None):
+                calls.append(cmd)
+                if cmd[1:2] == ["info"]:
+                    return core.Result(
+                        0, "attributes:\n"
+                           "  metadata::emblems: "
+                           "[emblem-zssync-cloud]\n", "")
+                return core.Result(0, "", "")
+            updated = sync.apply_emblems(
+                paths, account, runner=runner,
+                which=lambda n: "/usr/bin/gio", shared=frozenset())
+            self.assertGreaterEqual(updated, 6)
+            set_calls = [c for c in calls if c[1:2] == ["set"]
+                         and "metadata::emblems" in c]
+            self.assertTrue(any(
+                c[4].endswith("deep.jpg") for c in set_calls))
+            # Second round: unchanged entries skip gio entirely.
+            calls.clear()
+            updated = sync.apply_emblems(
+                paths, account, runner=runner,
+                which=lambda n: "/usr/bin/gio", shared=frozenset())
+            self.assertGreaterEqual(updated, 6)
+            self.assertEqual(
+                [c for c in calls if c[1:2] == ["set"]], [])
+
+    def test_attempts_from_older_version_retry_now(self):
+        try:
+            import zssync_app as app
+        except Exception:
+            self.skipTest("PyQt6 unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths, _mgr, account = make_manager(root, "drive")
+            mount = Path(account.mount_point)
+            mount.mkdir(parents=True, exist_ok=True)
+            (mount / "foto.jpg").write_bytes(b"x")
+            rows = [("foto.jpg", "foto.jpg", False, 1, 1.0)]
+            app.record_thumbnail_attempts(
+                paths, account, rows, {}, now=1000.0)
+            # Same version: backoff applies.
+            self.assertEqual(app.missing_custom_icon_rows(
+                paths, account, rows, now=1001.0), [])
+            # Simulate an attempt recorded by the old version:
+            # after the update it must not block for an hour.
+            import json as _json
+            attempts = _json.loads(
+                app.thumbnail_attempts_file(paths).read_text())
+            for key in attempts:
+                attempts[key] = [1000.0, "0.0.1-old"]
+            app.thumbnail_attempts_file(paths).write_text(
+                _json.dumps(attempts))
+            self.assertEqual(len(app.missing_custom_icon_rows(
+                paths, account, rows, now=1001.0)), 1)
+
+
+
 if __name__ == "__main__":
     unittest.main()

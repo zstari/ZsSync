@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ZsSync .deb builder 1.2.1 / ZsSync .deb építő 1.2.1
+# ZsSync .deb builder 1.2.2 / ZsSync .deb építő 1.2.2
 #
-# Builds packaging/zssync_1.2.1_amd64.deb with dpkg-deb. No network, no
+# Builds packaging/zssync_1.2.2_amd64.deb with dpkg-deb. No network, no
 # system update, no sudo. The package itself never runs a system update
 # either: postinst/postrm only refresh the desktop/icon caches, best
 # effort. prerm refuses removal AND upgrade while ZsSync is running
@@ -15,7 +15,7 @@
 # byte-identical .deb. The maintainer field is neutral (no personal
 # e-mail address anywhere in the package; the build checks this).
 #
-# dpkg-deb csomagot épít: packaging/zssync_1.2.1_amd64.deb. Hálózat,
+# dpkg-deb csomagot épít: packaging/zssync_1.2.2_amd64.deb. Hálózat,
 # rendszerfrissítés és sudo nélkül. A csomag sem futtat rendszerfrissítést:
 # a postinst/postrm csak az asztali/ikon gyorsítótárat frissíti, best
 # effort. A prerm megtagadja az eltávolítást, amíg a ZsSync fut vagy
@@ -29,7 +29,7 @@
 # e-mail cím sehol nincs a csomagban; az építés ezt ellenőrzi).
 set -eu
 
-VERSION="1.2.1"
+VERSION="1.2.2"
 # Bundled rclone (0.5.3): pinned, checksum-verified, linux/amd64 --
 # hence Architecture: amd64, not all. The system rclone is never
 # used (Mint's v1.60.1 silently broke sign-in; tested with v1.76.1).
