@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.2.2"
+__version__ = "1.2.3"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -1609,6 +1609,9 @@ class Paths:
 class Settings:
     language: str = "auto"            # auto | hu | en
     theme: str = "auto"               # auto | light | dark (1.2.0)
+    # 1.2.3 font size: 0 = follow the system font size and text
+    # scale; otherwise a percentage of the system size (80-150).
+    font_scale_percent: int = 0
     cache_max_gb: float = 20.0        # space limit on this computer
     cache_max_age_hours: int = 720    # 30 days
     poll_interval_minutes: int = 5    # cloud change check
@@ -1645,6 +1648,12 @@ class Settings:
             raise ValueError("language must be auto, hu or en")
         if self.theme not in ("auto", "light", "dark"):
             raise ValueError("theme must be auto, light or dark")
+        if isinstance(self.font_scale_percent, bool) or \
+                not isinstance(self.font_scale_percent, int) or \
+                not (self.font_scale_percent == 0
+                     or 80 <= self.font_scale_percent <= 150):
+            raise ValueError(
+                "font_scale_percent must be 0 (system) or 80-150")
         if not (0.1 <= float(self.cache_max_gb) <= 10000):
             raise ValueError("cache_max_gb out of range (0.1–10000)")
         if not (1 <= int(self.cache_max_age_hours) <= 24 * 365):

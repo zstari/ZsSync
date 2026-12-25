@@ -23,7 +23,7 @@ except Exception:
 class StaticRefreshTests(unittest.TestCase):
     def test_version(self):
         import zssync_core as core
-        self.assertEqual(core.__version__, "1.2.2")
+        self.assertEqual(core.__version__, "1.2.3")
 
     def test_sidebar_and_header(self):
         for needle in ('setObjectName("sidebar")', "self.nav_list",
@@ -54,7 +54,7 @@ class StaticRefreshTests(unittest.TestCase):
     def test_theme_follows_system(self):
         self.assertIn("def is_dark_theme", APP_SRC)
         self.assertIn("def build_stylesheet", APP_SRC)
-        self.assertIn("build_stylesheet(dark)", APP_SRC)
+        self.assertIn("build_stylesheet(dark, base_pt", APP_SRC)
         self.assertIn("is_dark_theme()", APP_SRC)
 
     def test_no_overlap_or_hscroll_item59(self):
@@ -138,4 +138,4 @@ class PremiumPolishTests(unittest.TestCase):
                          APP_SRC)
 
     def test_version_112(self):
-        self.assertIn('__version__ = "1.2.2"', CORE_SRC)
+        self.assertIn('__version__ = "1.2.3"', CORE_SRC)

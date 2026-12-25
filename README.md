@@ -8,7 +8,7 @@ follows the system and can be switched in Settings.
 
 *Magyarul: [README.hu.md](README.hu.md)*
 
-**Version 1.2.2.** OneDrive thumbnails fixed for real: Microsoft serves Graph preview images from its regional `*-mediap.svc.ms` media hosts, which the thumbnail host allowlist refused, so no OneDrive preview arrived (live log, 2026-12-25). Only that narrow suffix is now allowed, https-only, size- and format-capped, with no token header sent. The same release fixes Drive previews in deep photo folders: the thumbnail/emblem scan limits no longer starve folders on big drives, Drive preview download retries without the Authorization header, with the original link, and via Drive's own thumbnail endpoint, and failed-preview backoff no longer blocks retries after an update. Version 1.2.1 brought the thumbnail fix for every provider: Google Drive, OneDrive and Box previews fetch reliably in Nemo (token refresh before lookup, authenticated Drive preview, OneDrive thumbnail hosts), failed files no longer block the preview queue, and photo folders fill up in bounded background rounds without downloading whole files. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail. Version 1.2.0 added own NAS support (WebDAV, SMB, SFTP) with a wizard and a connection test before saving, plus a premium, searchable, sectioned Help in Hungarian and English covering every main feature.
+**Version 1.2.3.** Font size fixed: ZsSync now follows the system font family, font size and text scale (both the Cinnamon and GNOME settings are read, so a default left in one can no longer mask the scale you set), and Settings has a font-size slider (80-150% of the system size, with a live preview) that applies immediately on save in every view and dialog. Title and card sizes scale with the chosen size too. Version 1.2.2 fixed OneDrive thumbnails for real: Microsoft serves Graph preview images from its regional `*-mediap.svc.ms` media hosts, which the thumbnail host allowlist refused, so no OneDrive preview arrived (live log, 2026-12-25). Only that narrow suffix is now allowed, https-only, size- and format-capped, with no token header sent. The same release fixes Drive previews in deep photo folders: the thumbnail/emblem scan limits no longer starve folders on big drives, Drive preview download retries without the Authorization header, with the original link, and via Drive's own thumbnail endpoint, and failed-preview backoff no longer blocks retries after an update. Version 1.2.1 brought the thumbnail fix for every provider: Google Drive, OneDrive and Box previews fetch reliably in Nemo (token refresh before lookup, authenticated Drive preview, OneDrive thumbnail hosts), failed files no longer block the preview queue, and photo folders fill up in bounded background rounds without downloading whole files. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail. Version 1.2.0 added own NAS support (WebDAV, SMB, SFTP) with a wizard and a connection test before saving, plus a premium, searchable, sectioned Help in Hungarian and English covering every main feature.
 icons, account cards with provider icon, mounted state, storage
 bar and last sync, an "add a new service" card, a tidier Files
 view (name, sync state, size, modified date, search), and a
@@ -140,10 +140,10 @@ data goes only to the provider you connected.
 
 ### Option A: .deb (recommended)
 
-Double-click `zssync_1.2.2_amd64.deb` in the file manager, or:
+Double-click `zssync_1.2.3_amd64.deb` in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.2.2_amd64.deb
+sudo apt install ./zssync_1.2.3_amd64.deb
 ```
 
 Dependencies (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin; Nemo,
@@ -157,7 +157,7 @@ in your own home folder.
 ### Option B: install.sh (user-level, no sudo)
 
 ```bash
-tar -xzf zssync-1.2.2.tar.gz && cd zssync-1.2.2 && ./install.sh
+tar -xzf zssync-1.2.3.tar.gz && cd zssync-1.2.3 && ./install.sh
 ```
 
 Installs under `~/.local/lib/zssync` with a launcher at
@@ -606,7 +606,7 @@ uninstaller behaviour is proven by test-HOME trials
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # builds packaging/zssync_1.2.2_amd64.deb
+./packaging/build_deb.sh   # builds packaging/zssync_1.2.3_amd64.deb
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reproducible
 ```
 

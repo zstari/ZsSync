@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.2.2).
+"""ZsSync PyQt6 interface (1.2.3).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QFrame, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea,
-    QSpinBox, QSystemTrayIcon, QMenu,
+    QSlider, QSpinBox, QSystemTrayIcon, QMenu,
     QHeaderView, QSizePolicy, QTabWidget, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout,
     QWidget, QWizard, QWizardPage,
@@ -308,6 +308,11 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "theme_light": "Világos",
         "theme_dark": "Sötét",
         "set_hint_theme": "A ZsSync kinézete. Rendszer esetén a rendszer világos/sötét beállítását követi; mentéskor azonnal érvénybe lép.",
+        "set_font_size": "Betűméret",
+        "font_follow_system": "Rendszer követése",
+        "font_size_percent": "{percent}%",
+        "font_preview": "Így néz ki a szöveg a ZsSyncben.",
+        "set_hint_font_size": "Alapból a rendszer betűtípusát, betűméretét és betűskáláját követem. Ha kikapcsolod a rendszer követését, a csúszkával a rendszer méretéhez képest állíthatod a betűméretet; mentéskor azonnal érvénybe lép, minden nézetben és párbeszédben.",
         "add_service": "Új szolgáltatás hozzáadása",
         "add_service_hint": "Google Drive, OneDrive, MEGA, Box, saját NAS, titkosított mappa",
         "storage_percent_used": "{percent}% felhasználva",
@@ -350,7 +355,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_space_title": "Helykorlát és gyorsítótár",
         "help_sec_space_body": "A Beállításokban megadhatod, legfeljebb mennyi helyet használhat a gyorsítótár ezen a gépen; a korlát a fiókok között megoszlik. A kitűzött másolatok külön számítanak. Böngészéskor és előnézetkor nem töltök le teljes fájlt: a bélyegkép szolgáltatói kis előnézetből készül, ahol elérhető. Ha a gyorsítótár megtelik, a legrégebbi, már feltöltött fájlok szabadulnak fel; fel nem töltött módosítást nem törlök.",
         "help_sec_settings_title": "Téma és beállítások",
-        "help_sec_settings_body": "A Beállításokban választhatsz témát: Rendszer, Világos vagy Sötét; mentéskor azonnal érvénybe lép, újraindítás nélkül. Itt állíthatod a nyelvet, a helykorlátot, az értesítéseket, az automatikus csatolást és szinkront, a kizárási mintákat és a bélyegkép-beállításokat is.",
+        "help_sec_settings_body": "A Beállításokban választhatsz témát: Rendszer, Világos vagy Sötét; mentéskor azonnal érvénybe lép, újraindítás nélkül. Itt állíthatod a betűméretet (alapból a rendszerét követi, csúszkával módosítható), a nyelvet, a helykorlátot, az értesítéseket, az automatikus csatolást és szinkront, a kizárási mintákat és a bélyegkép-beállításokat is.",
         "help_sec_update_title": "Frissítés",
         "help_sec_update_body": "Ha új kiadás érhető el, jelzem, és választhatsz: Telepítés vagy Most nem. Telepítéskor a csomagot a rögzített GitHub-kiadásból töltöm le, ellenőrzöm a méretét, az ellenőrzőösszegét és a csomag adatait, leállítom a csatolásokat, majd a rendszer jelszókérésével telepítem, és a program újraindul. Csendes rendszerfrissítés soha nem történik, és a jelszót nem kerülöm meg. Kézzel is kereshetsz frissítést a Névjegyben és a Beállításokban.",
         "help_sec_sleep_title": "Alvás és ébredés",
@@ -411,6 +416,11 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "theme_light": "Light",
         "theme_dark": "Dark",
         "set_hint_theme": "How ZsSync looks. System follows the system light/dark setting; applies immediately on save.",
+        "set_font_size": "Font size",
+        "font_follow_system": "Follow the system",
+        "font_size_percent": "{percent}%",
+        "font_preview": "This is how text looks in ZsSync.",
+        "set_hint_font_size": "By default I follow the system font family, font size and text scale. Turn off following the system to set the font size relative to the system size with the slider; it applies immediately on save, in every view and dialog.",
         "add_service": "Add a new service",
         "add_service_hint": "Google Drive, OneDrive, MEGA, Box, own NAS, encrypted folder",
         "storage_percent_used": "{percent}% used",
@@ -453,7 +463,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_space_title": "Space limit and cache",
         "help_sec_space_body": "In Settings you can cap how much space the cache may use on this computer; the limit is shared between accounts. Pinned copies count separately. Browsing and previews never download a whole file: thumbnails come from the provider's small preview where available. When the cache fills, the oldest already-uploaded files are freed; an un-uploaded change is never deleted.",
         "help_sec_settings_title": "Theme and settings",
-        "help_sec_settings_body": "In Settings you can choose the theme: System, Light or Dark; it applies immediately on save, without a restart. Language, space limit, notifications, automatic mounting and sync, exclusion patterns and thumbnail settings live there too.",
+        "help_sec_settings_body": "In Settings you can choose the theme: System, Light or Dark; it applies immediately on save, without a restart. Font size (follows the system by default, adjustable with a slider), language, space limit, notifications, automatic mounting and sync, exclusion patterns and thumbnail settings live there too.",
         "help_sec_update_title": "Updates",
         "help_sec_update_body": "When a new release is available I tell you, and you choose: Install or Not now. Installing downloads the package from the pinned GitHub release, checks its size, checksum and package data, stops the mounts, installs with the system password prompt, and restarts the program. There is never a silent system update, and the password is never bypassed. You can also check manually in About and Settings.",
         "help_sec_sleep_title": "Sleep and wake",
@@ -576,58 +586,125 @@ def _gsettings_get(schema: str, key: str) -> str | None:
     return res.stdout.strip().strip("'\"") or None
 
 
+_FONT_SCHEMAS = ("org.cinnamon.desktop.interface",
+                 "org.gnome.desktop.interface")
+
+
+def _parse_text_scale(value) -> float | None:
+    try:
+        scale = float(value)
+    except (TypeError, ValueError):
+        return None
+    if 0.5 <= scale <= 3.0:
+        return min(2.0, max(0.8, scale))
+    return None
+
+
 def system_text_scale() -> float:
     """Desktop text scaling (Cinnamon/GNOME), clamped to a sane range.
 
+    Item 67 (live, 1.2.2): the font size did not follow the system.
+    Both schemas are read: a non-default scale in either one wins,
+    so a default 1.0 left in the other schema can no longer mask
+    the scale the user actually set (Cinnamon Fonts writes the
+    cinnamon schema, GNOME large-text the gnome one).
     ZSSYNC_FONT_SCALE overrides it (tests/screenshots); an unreadable
     or absurd value falls back to 1.0, never to tiny type.
     """
     raw = os.environ.get("ZSSYNC_FONT_SCALE")
     if raw:
+        scale = _parse_text_scale(raw)
+        if scale is not None:
+            return scale
+    scales = []
+    for schema in _FONT_SCHEMAS:
+        scale = _parse_text_scale(
+            _gsettings_get(schema, "text-scaling-factor"))
+        if scale is not None:
+            scales.append(scale)
+    for scale in scales:
+        if abs(scale - 1.0) > 0.001:
+            return scale
+    return scales[0] if scales else 1.0
+
+
+def parse_font_name(value) -> tuple[str | None, float | None]:
+    """(family, point size) from a desktop font-name ('Ubuntu 11')."""
+    if not value or not isinstance(value, str):
+        return None, None
+    parts = value.strip().rsplit(None, 1)
+    if len(parts) == 2:
         try:
-            return min(2.0, max(0.8, float(raw)))
+            size = float(parts[1])
         except ValueError:
-            pass
-    for schema in ("org.cinnamon.desktop.interface",
-                   "org.gnome.desktop.interface"):
-        value = _gsettings_get(schema, "text-scaling-factor")
-        if value:
-            try:
-                scale = float(value)
-            except ValueError:
-                continue
-            if 0.5 <= scale <= 3.0:
-                return min(2.0, max(0.8, scale))
-    return 1.0
+            size = None
+        if size is not None and 6.0 <= size <= 32.0:
+            return parts[0].strip() or None, size
+    return value.strip() or None, None
+
+
+def system_font() -> tuple[str | None, float | None]:
+    """Desktop font family and point size, Cinnamon schema first."""
+    fallback = (None, None)
+    for schema in _FONT_SCHEMAS:
+        family, size = parse_font_name(
+            _gsettings_get(schema, "font-name"))
+        if size is not None:
+            return family, size
+        if family and fallback[0] is None:
+            fallback = (family, None)
+    return fallback
 
 
 def system_font_point_size() -> float | None:
     """Point size from the desktop font-name (e.g. 'Ubuntu 11')."""
-    for schema in ("org.cinnamon.desktop.interface",
-                   "org.gnome.desktop.interface"):
-        value = _gsettings_get(schema, "font-name")
-        if value:
-            tail = value.rsplit(None, 1)[-1]
-            try:
-                size = float(tail)
-            except ValueError:
-                continue
-            if 6.0 <= size <= 32.0:
-                return size
-    return None
+    return system_font()[1]
 
 
-def apply_system_font(app: QApplication) -> QFont:
-    """Apply desktop font size x text scale, with an 11pt floor."""
-    font = QFont(app.font())
+def system_font_size_pt(app=None) -> float:
+    """Effective system type size: font size x text scale, 11pt floor."""
     base = system_font_point_size()
-    if base is None:
-        base = font.pointSizeF()
-    if base <= 0:
+    if base is None and app is not None:
+        base = app.font().pointSizeF()
+    if not base or base <= 0:
         base = 11.0
-    target = min(22.0, max(11.0, base) * system_text_scale())
+    return min(24.0, max(11.0, base) * system_text_scale())
+
+
+def font_size_pt(app, font_scale_percent: int = 0) -> float:
+    """Chosen type size: system size, or a percentage of it (item 67)."""
+    system_pt = system_font_size_pt(app)
+    try:
+        percent = int(font_scale_percent or 0)
+    except (TypeError, ValueError):
+        percent = 0
+    if percent == 0:
+        return system_pt
+    percent = min(150, max(80, percent))
+    return min(30.0, max(8.0, system_pt * percent / 100.0))
+
+
+def apply_system_font(app: QApplication,
+                      font_scale_percent: int = 0) -> QFont:
+    """Apply the system font family/size/scale (item 67).
+
+    ``font_scale_percent`` 0 follows the system exactly; 80-150
+    scales relative to the system size. Applied app-wide, so every
+    view and dialog follows; the stylesheet title sizes are rebuilt
+    from the same base size in ``build_stylesheet``.
+    """
+    font = QFont(app.font())
+    family, _size = system_font()
+    if family:
+        font.setFamily(family)
+    target = font_size_pt(app, font_scale_percent)
     font.setPointSizeF(target)
     app.setFont(font)
+    log.info("font: family=%s size=%.1fpt system_scale=%.2f "
+             "choice=%s", font.family(), target,
+             system_text_scale(),
+             "system" if not font_scale_percent
+             else f"{int(font_scale_percent)}%")
     return font
 
 
@@ -773,13 +850,25 @@ def is_dark_theme(palette=None) -> bool:
         return False
 
 
-def build_stylesheet(dark: bool) -> str:
+def build_stylesheet(dark: bool, base_pt: float = 11.0) -> str:
     """1.1.2 interface refresh: rounded cards, sidebar, roomy layout.
 
     Colours follow the system light/dark theme; no fixed light-only
-    palette. Text sizes stay relative so the system font scale
-    (e.g. 1.2) keeps working without clipping.
+    palette. Title/heading/card sizes derive from the chosen base
+    type size (item 67), so the system font scale and the Settings
+    font-size slider scale every view, not just body text.
     """
+    try:
+        base = float(base_pt)
+    except (TypeError, ValueError):
+        base = 11.0
+    base = min(30.0, max(8.0, base))
+    title_pt = round(base * 1.45, 1)
+    heading_pt = round(base * 1.27, 1)
+    card_pt = round(base * 1.09, 1)
+    pad_v = max(6, round(base * 0.65))
+    pad_h = max(10, round(base * 1.25))
+    btn_min = max(18, round(base * 1.7))
     if dark:
         bg, panel, card, border = "#12151d", "#1a1f2a", "#232a3a", "#46536e"
         text, muted, accent = "#eef1f6", "#9aa6b8", "#3d8bff"
@@ -795,9 +884,9 @@ def build_stylesheet(dark: bool) -> str:
     QWidget {{ color: {text}; }}
     QLabel {{ background: transparent; }}
     QLabel#muted {{ color: {muted}; }}
-    QLabel#title {{ font-size: 17pt; font-weight: 700; }}
-    QLabel#heading {{ font-size: 15pt; font-weight: 700; }}
-    QLabel#cardName {{ font-size: 12pt; font-weight: 700; }}
+    QLabel#title {{ font-size: {title_pt}pt; font-weight: 700; }}
+    QLabel#heading {{ font-size: {heading_pt}pt; font-weight: 700; }}
+    QLabel#cardName {{ font-size: {card_pt}pt; font-weight: 700; }}
     QLabel#pillOk {{ background: {ok_bg}; color: {ok_text};
         border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
     QLabel#pillOff {{ background: {hover}; color: {muted};
@@ -839,7 +928,7 @@ def build_stylesheet(dark: bool) -> str:
         border: none; border-bottom: 1px solid {border};
         padding: 7px 8px; font-weight: 600; }}
     QPushButton {{ background: {card}; border: 1px solid {border};
-        border-radius: 9px; padding: 8px 16px; min-height: 20px; }}
+        border-radius: 9px; padding: {pad_v}px {pad_h}px; min-height: {btn_min}px; }}
     QPushButton:hover {{ background: {hover}; }}
     QPushButton:disabled {{ color: {muted}; }}
     QPushButton#primary {{ background: {accent}; color: #ffffff;
@@ -888,6 +977,12 @@ def build_stylesheet(dark: bool) -> str:
         border-radius: 5px; min-width: 32px; }}
     QScrollBar::add-line:horizontal,
     QScrollBar::sub-line:horizontal {{ width: 0; }}
+    QSlider::groove:horizontal {{ background: {hover}; height: 6px;
+        border-radius: 3px; }}
+    QSlider::handle:horizontal {{ background: {accent}; width: 18px;
+        height: 18px; margin: -6px 0; border-radius: 9px;
+        border: 2px solid {card}; }}
+    QSlider::handle:horizontal:disabled {{ background: {muted}; }}
     QToolTip {{ background: {card}; color: {text};
         border: 1px solid {border}; border-radius: 8px;
         padding: 6px 9px; }}
@@ -2231,6 +2326,45 @@ class SettingsDialog(QDialog):
         self.theme.setCurrentIndex(max(idx, 0))
         form.addRow(t(self.lang, "set_theme"), self.theme)
         hint(form, "set_hint_theme")
+        # Item 67: font size follows the system by default; the
+        # slider sets a percentage of the system size, with a live
+        # preview, and applies on save without a restart.
+        saved_percent = int(
+            getattr(settings, "font_scale_percent", 0) or 0)
+        self.font_follow = QCheckBox(
+            t(self.lang, "font_follow_system"))
+        self.font_follow.setChecked(saved_percent == 0)
+        form.addRow(t(self.lang, "set_font_size"), self.font_follow)
+        font_row = QWidget()
+        font_layout = QHBoxLayout(font_row)
+        font_layout.setContentsMargins(0, 0, 0, 0)
+        font_layout.setSpacing(12)
+        self.font_slider = QSlider(Qt.Orientation.Horizontal)
+        self.font_slider.setRange(80, 150)
+        self.font_slider.setSingleStep(5)
+        self.font_slider.setPageStep(10)
+        self.font_slider.setTickInterval(10)
+        self.font_slider.setTickPosition(
+            QSlider.TickPosition.TicksBelow)
+        self.font_slider.setValue(
+            saved_percent if saved_percent else 100)
+        self.font_slider.setMinimumWidth(220)
+        self.font_value = QLabel()
+        self.font_value.setMinimumWidth(52)
+        self.font_value.setAlignment(
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter)
+        font_layout.addWidget(self.font_slider, 1)
+        font_layout.addWidget(self.font_value)
+        form.addRow(font_row)
+        self.font_preview = QLabel(t(self.lang, "font_preview"))
+        self.font_preview.setWordWrap(True)
+        form.addRow(self.font_preview)
+        hint(form, "set_hint_font_size")
+        self.font_follow.toggled.connect(self._font_choice_changed)
+        self.font_slider.valueChanged.connect(
+            self._font_choice_changed)
+        self._font_choice_changed()
         # Autostart checkbox shows the *effective* system state: if the
         # user disabled it in the system, we show it off and respect it
         # until they explicitly turn it back on here.
@@ -2387,6 +2521,24 @@ class SettingsDialog(QDialog):
         buttons.addWidget(cancel)
         outer.addLayout(buttons)
 
+    def _font_choice_changed(self, *_args):
+        """Live preview of the font-size choice (item 67)."""
+        follow = self.font_follow.isChecked()
+        self.font_slider.setEnabled(not follow)
+        percent = 100 if follow else self.font_slider.value()
+        self.font_value.setText(
+            t(self.lang, "font_size_percent", percent=percent))
+        app = QApplication.instance()
+        base_pt = system_font_size_pt(app)
+        preview = QFont(self.font_preview.font())
+        family, _size = system_font()
+        if family:
+            preview.setFamily(family)
+        preview.setPointSizeF(
+            min(30.0, max(8.0, base_pt * percent / 100.0)))
+        self.font_preview.setFont(preview)
+        self.font_preview.updateGeometry()
+
     def _set_thumbnail_per_folder(self):
         """Explicit user action: Nemo thumbnails -> per-folder.
 
@@ -2425,6 +2577,9 @@ class SettingsDialog(QDialog):
                 self.window.paths, self.window.settings,
                 language=self.language.currentData(),
                 theme=self.theme.currentData(),
+                font_scale_percent=(
+                    0 if self.font_follow.isChecked()
+                    else int(self.font_slider.value())),
                 cache_max_gb=self.cache_gb.value(),
                 cache_max_age_hours=self.cache_age.value(),
                 poll_interval_minutes=self.poll.value(),
@@ -2486,7 +2641,7 @@ class SettingsDialog(QDialog):
         if new_excludes != self._old_excludes:
             self._offer_apply_excludes(new_excludes)
         self.window.apply_language()
-        self.window.apply_theme()
+        self.window.apply_font_size()
         self.window._on_settings_saved()
         self.accept()
 
@@ -4209,7 +4364,9 @@ class MainWindow(QMainWindow):
         # logo, account cards. The QTabWidget stays as the page
         # container (tab bar hidden, sidebar drives it) so every
         # existing page, signal and test keeps working unchanged.
-        self.apply_theme()
+        # Item 67: chosen font size first, so layout metrics are
+        # measured with the real type size from the start.
+        self.apply_font_size()
         central = QWidget()
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
@@ -4409,12 +4566,41 @@ class MainWindow(QMainWindow):
         self._startup_timer.timeout.connect(self._startup_auto)
         self._startup_timer.start(1500)
 
+    def apply_font_size(self):
+        """Font size (item 67): system or Settings percentage.
+
+        App-wide font plus a stylesheet rebuilt from the same base
+        size, then a relayout of every widget so nothing clips and
+        no horizontal scrolling appears at larger sizes.
+        """
+        app = QApplication.instance()
+        if app is None:
+            return
+        apply_system_font(
+            app, getattr(self.settings, "font_scale_percent", 0))
+        self.apply_theme()
+        for widget in app.allWidgets():
+            try:
+                widget.updateGeometry()
+            except Exception:
+                pass
+        try:
+            if self.layout() is not None:
+                self.layout().activate()
+            self.updateGeometry()
+        except Exception:
+            pass
+
     def apply_theme(self):
         """Theme switch (1.1.2): system/light/dark, no restart."""
         choice = getattr(self.settings, "theme", "auto")
         dark = (choice == "dark"
                 or (choice == "auto" and is_dark_theme()))
-        sheet = build_stylesheet(dark)
+        app0 = QApplication.instance()
+        base_pt = (app0.font().pointSizeF() if app0 is not None
+                   else 11.0)
+        sheet = build_stylesheet(dark, base_pt if base_pt > 0
+                                 else 11.0)
         app = QApplication.instance()
         if app is not None:
             # App-wide: dialogs, menus and scroll viewports follow
@@ -8035,6 +8221,10 @@ def main(argv: list[str] | None = None) -> int:
     app._zssync_instance_lock = instance_lock  # held for process life
     settings = core.load_settings(paths)
     core.setup_logging(paths)
+    # Item 67: the saved font-size choice applies from startup;
+    # the earlier apply_system_font() covered early dialogs with
+    # the system size.
+    apply_system_font(app, getattr(settings, "font_scale_percent", 0))
     core.harden_config_permissions(paths)
 
     account_manager = None

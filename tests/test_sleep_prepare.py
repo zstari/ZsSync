@@ -161,7 +161,7 @@ class FullFixListVerificationTest(unittest.TestCase):
             self.assertRegex(text, rf"(?m)^{n}\. ", f"audit {n}")
         self.assertTrue("0.5.10" in text)
     def test_version_0510(self):
-        self.assertEqual(core.__version__, "1.2.2")
+        self.assertEqual(core.__version__, "1.2.3")
     def test_bundled_rclone_real_and_checksum(self):
         binary = ROOT/"vendor"/"rclone"/"rclone"
         sums = (ROOT/"vendor"/"rclone"/"SHA256SUMS").read_text()
