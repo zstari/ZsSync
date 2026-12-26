@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ZsSync .deb builder 1.2.3 / ZsSync .deb építő 1.2.3
+# ZsSync .deb builder 1.2.5 / ZsSync .deb építő 1.2.5
 #
-# Builds packaging/zssync_1.2.3_amd64.deb with dpkg-deb. No network, no
+# Builds packaging/zssync_1.2.5_amd64.deb with dpkg-deb. No network, no
 # system update, no sudo. The package itself never runs a system update
 # either: postinst/postrm only refresh the desktop/icon caches, best
 # effort. prerm refuses removal AND upgrade while ZsSync is running
@@ -15,7 +15,7 @@
 # byte-identical .deb. The maintainer field is neutral (no personal
 # e-mail address anywhere in the package; the build checks this).
 #
-# dpkg-deb csomagot épít: packaging/zssync_1.2.3_amd64.deb. Hálózat,
+# dpkg-deb csomagot épít: packaging/zssync_1.2.5_amd64.deb. Hálózat,
 # rendszerfrissítés és sudo nélkül. A csomag sem futtat rendszerfrissítést:
 # a postinst/postrm csak az asztali/ikon gyorsítótárat frissíti, best
 # effort. A prerm megtagadja az eltávolítást, amíg a ZsSync fut vagy
@@ -29,7 +29,7 @@
 # e-mail cím sehol nincs a csomagban; az építés ezt ellenőrzi).
 set -eu
 
-VERSION="1.2.3"
+VERSION="1.2.5"
 # Bundled rclone (0.5.3): pinned, checksum-verified, linux/amd64 --
 # hence Architecture: amd64, not all. The system rclone is never
 # used (Mint's v1.60.1 silently broke sign-in; tested with v1.76.1).
@@ -269,6 +269,36 @@ CHANGELOG_DATE="$(LC_ALL=C date -R -d "@$EPOCH" 2>/dev/null || LC_ALL=C date -R)
 cat > "$BUILD_ROOT/changelog" <<EOF
 zssync ($VERSION) unstable; urgency=medium
 
+  * 1.2.5 (item 69): exit crash fixed (SIGABRT, Qt fatal in
+    QWidget::~QWidget/deleteChildren, live report 2026-12-25): the
+    tray context menu is parented to the main window and kept
+    (setContextMenu does not take ownership, the parentless local
+    menu was freed leaving a dangling pointer), and main()
+    destroys all widgets while the QApplication still exists
+    instead of leaving the order to frame teardown. Also includes
+    the 1.2.4 system-requirements clarification (item 68).
+  * 1.2.5 (69. tétel): kilépéskori összeomlás javítva (SIGABRT, Qt
+    fatal a QWidget::~QWidget/deleteChildren részben, éles
+    jelentés 2026-12-25): a tálca helyi menüje a főablak gyermeke
+    és megmarad (a setContextMenu nem veszi át a tulajdonjogot, a
+    szülő nélküli helyi menü felszabadult, lógó mutatót hagyva), a
+    main() pedig minden widgetet a QApplication fennállása alatt
+    semmisít meg, nem a keretfelszabadítás sorrendjére bízva.
+    Tartalmazza az 1.2.4 rendszerkövetelmény-pontosítást is
+    (68. tétel).
+  * 1.2.4 (item 68): system requirements clarified after an external
+    Linux Mint 21.3 report (no python3-pyqt6 there): Linux Mint 22 or
+    newer (Ubuntu 24.04-based or newer), amd64, stated in the README,
+    Help, package description and installer; install.sh explains an
+    unavailable dependency in plain Hungarian/English instead of a
+    raw apt error and copies nothing in that case.
+  * 1.2.4 (68. tétel): rendszerkövetelmény pontosítva külső Linux
+    Mint 21.3 jelentés után (ott nincs python3-pyqt6): Linux Mint 22
+    vagy újabb (Ubuntu 24.04 alapú vagy újabb), amd64, kimondva a
+    README-ben, a Súgóban, a csomagleírásban és a telepítőben; az
+    install.sh a nem elérhető függőséget érthető magyar/angol
+    szöveggel jelzi nyers apt-hiba helyett, és ilyenkor semmit nem
+    másol.
   * 1.0.2 (items 48-52): update notification (switchable, no
     telemetry, at most once a day, never installs by itself);
     step-by-step own-Google-client wizard with Console links,
@@ -480,11 +510,15 @@ Description: ZsSync — cloud sync for Linux (Google Drive, OneDrive, MEGA, Box)
  both ways with conflict copies and backups, sharing links, storage
  indicator, activity log and an optional encrypted folder. Hungarian and
  English interface. Nothing downloads on its own and no telemetry is sent.
+ Requires Linux Mint 22 or newer (Ubuntu 24.04-based or newer), amd64;
+ older Mint releases have no python3-pyqt6 package.
  The rclone engine is bundled (pinned, checksum-verified, amd64);
  the system rclone is never used.
  .
  Magyarul: felhőszinkron Linuxra (Google Drive, OneDrive, MEGA, Box),
  fájlok csak megnyitásra töltődnek le, magyar/angol felülettel.
+ Linux Mint 22 vagy újabb rendszer kell hozzá (Ubuntu 24.04 alapú vagy
+ újabb), amd64 gépen; régebbi Minten nincs python3-pyqt6 csomag.
 EOF
 chmod 0644 "$STAGE/DEBIAN/control"
 

@@ -139,7 +139,7 @@ class TestFontSizeWiring(unittest.TestCase):
             self.assertEqual(APP_SRC.count(f'"{key}":'), 2, key)
 
     def test_version(self):
-        self.assertEqual(core.__version__, "1.2.3")
+        self.assertEqual(core.__version__, "1.2.5")
         self.assertIn("font_scale_percent", CORE_SRC)
 
 

@@ -8,7 +8,7 @@ follows the system and can be switched in Settings.
 
 *Magyarul: [README.hu.md](README.hu.md)*
 
-**Version 1.2.3.** Font size fixed: ZsSync now follows the system font family, font size and text scale (both the Cinnamon and GNOME settings are read, so a default left in one can no longer mask the scale you set), and Settings has a font-size slider (80-150% of the system size, with a live preview) that applies immediately on save in every view and dialog. Title and card sizes scale with the chosen size too. Version 1.2.2 fixed OneDrive thumbnails for real: Microsoft serves Graph preview images from its regional `*-mediap.svc.ms` media hosts, which the thumbnail host allowlist refused, so no OneDrive preview arrived (live log, 2026-12-25). Only that narrow suffix is now allowed, https-only, size- and format-capped, with no token header sent. The same release fixes Drive previews in deep photo folders: the thumbnail/emblem scan limits no longer starve folders on big drives, Drive preview download retries without the Authorization header, with the original link, and via Drive's own thumbnail endpoint, and failed-preview backoff no longer blocks retries after an update. Version 1.2.1 brought the thumbnail fix for every provider: Google Drive, OneDrive and Box previews fetch reliably in Nemo (token refresh before lookup, authenticated Drive preview, OneDrive thumbnail hosts), failed files no longer block the preview queue, and photo folders fill up in bounded background rounds without downloading whole files. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail. Version 1.2.0 added own NAS support (WebDAV, SMB, SFTP) with a wizard and a connection test before saving, plus a premium, searchable, sectioned Help in Hungarian and English covering every main feature.
+**Version 1.2.5.** Exit crash fixed (SIGABRT on quit, Qt fatal error in widget destruction, live report 2026-12-25): the tray context menu is now parented to the main window and kept alive (Qt does not take ownership of it, so the old parentless menu was freed and left a dangling pointer), and all widgets are destroyed while the application object still exists. This release also includes the 1.2.4 system-requirements clarification. System requirements clarified after an external report from Linux Mint 21.3: ZsSync needs Linux Mint 22 or newer (Ubuntu 24.04-based or newer), because older Mint releases have no `python3-pyqt6` package, so the .deb cannot install there. The README, Help and installer now say this plainly in Hungarian and English, and `install.sh` explains an unavailable dependency instead of showing a raw apt error. Version 1.2.3 fixed the font size: ZsSync now follows the system font family, font size and text scale (both the Cinnamon and GNOME settings are read, so a default left in one can no longer mask the scale you set), and Settings has a font-size slider (80-150% of the system size, with a live preview) that applies immediately on save in every view and dialog. Title and card sizes scale with the chosen size too. Version 1.2.2 fixed OneDrive thumbnails for real: Microsoft serves Graph preview images from its regional `*-mediap.svc.ms` media hosts, which the thumbnail host allowlist refused, so no OneDrive preview arrived (live log, 2026-12-25). Only that narrow suffix is now allowed, https-only, size- and format-capped, with no token header sent. The same release fixes Drive previews in deep photo folders: the thumbnail/emblem scan limits no longer starve folders on big drives, Drive preview download retries without the Authorization header, with the original link, and via Drive's own thumbnail endpoint, and failed-preview backoff no longer blocks retries after an update. Version 1.2.1 brought the thumbnail fix for every provider: Google Drive, OneDrive and Box previews fetch reliably in Nemo (token refresh before lookup, authenticated Drive preview, OneDrive thumbnail hosts), failed files no longer block the preview queue, and photo folders fill up in bounded background rounds without downloading whole files. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail. Version 1.2.0 added own NAS support (WebDAV, SMB, SFTP) with a wizard and a connection test before saving, plus a premium, searchable, sectioned Help in Hungarian and English covering every main feature.
 icons, account cards with provider icon, mounted state, storage
 bar and last sync, an "add a new service" card, a tidier Files
 view (name, sync state, size, modified date, search), and a
@@ -138,12 +138,23 @@ data goes only to the provider you connected.
 
 ## Install
 
+### System requirements
+
+ZsSync needs **Linux Mint 22 or newer** (or another Ubuntu
+24.04-based or newer system), 64-bit Intel/AMD (amd64). Older Mint
+releases — for example Linux Mint 21.3 — do not have the
+`python3-pyqt6` package in their repositories, so ZsSync cannot be
+installed there; the .deb install stops with an unmet-dependency
+error. Upgrade to Mint 22 or newer first. `install.sh` checks this
+before copying anything and explains it in plain language instead
+of showing a raw apt error.
+
 ### Option A: .deb (recommended)
 
-Double-click `zssync_1.2.3_amd64.deb` in the file manager, or:
+Double-click `zssync_1.2.5_amd64.deb` in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.2.3_amd64.deb
+sudo apt install ./zssync_1.2.5_amd64.deb
 ```
 
 Dependencies (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin; Nemo,
@@ -157,7 +168,7 @@ in your own home folder.
 ### Option B: install.sh (user-level, no sudo)
 
 ```bash
-tar -xzf zssync-1.2.3.tar.gz && cd zssync-1.2.3 && ./install.sh
+tar -xzf zssync-1.2.5.tar.gz && cd zssync-1.2.5 && ./install.sh
 ```
 
 Installs under `~/.local/lib/zssync` with a launcher at
@@ -606,7 +617,7 @@ uninstaller behaviour is proven by test-HOME trials
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # builds packaging/zssync_1.2.3_amd64.deb
+./packaging/build_deb.sh   # builds packaging/zssync_1.2.5_amd64.deb
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reproducible
 ```
 

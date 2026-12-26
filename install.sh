@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
-# ZsSync installer 1.2.3 / ZsSync telepítő 1.2.3
+# ZsSync installer 1.2.5 / ZsSync telepítő 1.2.4
+#
+# System requirement: Linux Mint 22 or newer (Ubuntu 24.04-based or
+# newer), amd64. Older Mint (e.g. 21.3) has no python3-pyqt6 package,
+# so ZsSync cannot be installed there; this installer says so plainly
+# (Hungarian/English) instead of showing a raw apt error.
+# Rendszerkövetelmény: Linux Mint 22 vagy újabb (Ubuntu 24.04 alapú
+# vagy újabb), amd64. Régebbi Minten (pl. 21.3) nincs python3-pyqt6
+# csomag, ezért a ZsSync ott nem telepíthető; ez a telepítő ezt
+# érthetően kimondja nyers apt-hiba helyett.
 #
 # User-level install under ~/.local, no sudo for ZsSync itself.
 # This script NEVER runs a system update (no apt update, no apt upgrade).
@@ -35,7 +44,7 @@ set -u
 # a sane umask is the second line of defence.
 umask 022
 
-VERSION="1.2.3"
+VERSION="1.2.5"
 # Bundled rclone (0.5.2): ZsSync ships its own pinned copy and never
 # uses the system one (Mint's rclone v1.60.1 silently broke sign-in;
 # ZsSync is tested with v1.76.1). The binary is verified against this
@@ -489,6 +498,35 @@ if [ -n "$missing_pkgs" ]; then
     DEPS_OK=0
     msg "Hiányzó függőségek:$missing_names" "Missing dependencies:$missing_names"
     if command -v apt-get >/dev/null 2>&1; then
+        # Item 68: a missing package with no installable candidate
+        # (older Mint without python3-pyqt6, or package lists never
+        # downloaded) must get a plain bilingual explanation, not a
+        # raw apt failure after a sudo prompt. Nothing is copied.
+        unavailable_pkgs=""
+        if command -v apt-cache >/dev/null 2>&1; then
+            for pkg in $missing_pkgs; do
+                candidate="$(apt-cache policy "$pkg" 2>/dev/null \
+                    | awk '/Candidate:/ {print $2; exit}')"
+                if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then
+                    unavailable_pkgs="$unavailable_pkgs $pkg"
+                fi
+            done
+        fi
+        if [ -n "$unavailable_pkgs" ]; then
+            err "Hiba: ezek a függőségek nem érhetők el ezen a rendszeren:$unavailable_pkgs" \
+                "Error: these dependencies are not available on this system:$unavailable_pkgs"
+            err "A ZsSync Linux Mint 22 vagy újabb (Ubuntu 24.04 alapú vagy újabb) rendszert igényel. Régebbi Minten, például Linux Mint 21.3-on, a tárolóban nincs python3-pyqt6 csomag, ezért a ZsSync ott nem telepíthető; előbb frissítsd a rendszert Mint 22-re vagy újabbra." \
+                "ZsSync needs Linux Mint 22 or newer (Ubuntu 24.04-based or newer). On older Mint, for example Linux Mint 21.3, the repositories have no python3-pyqt6 package, so ZsSync cannot be installed there; upgrade the system to Mint 22 or newer first."
+            err "Ha a rendszered már Mint 22 vagy újabb, lehet, hogy a csomaglisták nincsenek letöltve: frissítsd őket a Frissítéskezelőben vagy a Szoftverforrásokban, majd futtasd újra a telepítőt. A telepítő apt update-et és rendszerfrissítést soha nem futtat helyetted." \
+                "If your system is already Mint 22 or newer, the package lists may simply not be downloaded: refresh them in the Update Manager or Software Sources, then re-run this installer. This installer never runs apt update or a system update for you."
+            if [ "$DRY_RUN" = 1 ]; then
+                msg "Dry-run: éles telepítéskor itt megállnék, semmit nem másolnék." \
+                    "Dry-run: a real install would stop here and copy nothing."
+            else
+                err "Semmit nem másoltam." "Nothing was copied."
+                exit 1
+            fi
+        fi
         msg "Ezt telepíteném (rendszerfrissítés nélkül, meglévő csomag frissítése nélkül):" \
             "I would install this (no system update, no upgrading installed packages):"
         echo "    sudo apt-get install --no-upgrade$missing_pkgs"
@@ -516,8 +554,8 @@ if [ -n "$missing_pkgs" ]; then
                     if sudo apt-get install --no-upgrade $missing_pkgs; then
                         DEPS_OK=1
                     else
-                        err "Hiba: a függőségek telepítése nem sikerült. A ZsSync fájljait felmásolom, de indítani csak a függőségek után lehet; a telepítő hibával lép ki." \
-                            "Error: dependency install failed. ZsSync files will still be copied, but it can only start once the dependencies exist; the installer will exit with an error."
+                        err "Hiba: a függőségek telepítése nem sikerült. A ZsSync Linux Mint 22 vagy újabb (Ubuntu 24.04 alapú vagy újabb) rendszert igényel; régebbi Minten nincs python3-pyqt6 csomag. A ZsSync fájljait felmásolom, de indítani csak a függőségek után lehet; a telepítő hibával lép ki." \
+                            "Error: dependency install failed. ZsSync needs Linux Mint 22 or newer (Ubuntu 24.04-based or newer); older Mint has no python3-pyqt6 package. ZsSync files will still be copied, but it can only start once the dependencies exist; the installer will exit with an error."
                     fi
                     ;;
                 *)

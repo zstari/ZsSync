@@ -23,7 +23,7 @@ except Exception:
 class StaticRefreshTests(unittest.TestCase):
     def test_version(self):
         import zssync_core as core
-        self.assertEqual(core.__version__, "1.2.3")
+        self.assertEqual(core.__version__, "1.2.5")
 
     def test_sidebar_and_header(self):
         for needle in ('setObjectName("sidebar")', "self.nav_list",
@@ -138,4 +138,4 @@ class PremiumPolishTests(unittest.TestCase):
                          APP_SRC)
 
     def test_version_112(self):
-        self.assertIn('__version__ = "1.2.3"', CORE_SRC)
+        self.assertIn('__version__ = "1.2.5"', CORE_SRC)

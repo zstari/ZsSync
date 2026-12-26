@@ -8,7 +8,7 @@ rendszert követi, a Beállításokban átkapcsolható.
 
 *In English: [README.md](README.md)*
 
-**1.2.3 verzió.** Betűméret javítva: a ZsSync most a rendszer betűtípusát, betűméretét és betűskáláját követi (a Cinnamon és a GNOME beállítását is olvassa, így az egyikben maradt alapérték nem fedi el a beállított skálát), a Beállításokban pedig betűméret-csúszka van (a rendszer méretének 80-150%-a, élő előnézettel), amely mentéskor azonnal érvénybe lép minden nézetben és párbeszédben. A cím- és kártyaméretek is együtt skálázódnak. Az 1.2.2 hozta az OneDrive bélyegképek valódi javítását: a Microsoft a Graph előnézeti képeket a regionális `*-mediap.svc.ms` médiahosztjairól szolgálja ki, amelyeket a bélyegkép-hosztlista elutasított, ezért egyetlen OneDrive előnézet sem érkezett meg (éles napló, 2026-12-25). Most csak ez a szűk végződés engedélyezett, csak https-sel, méret- és formátumkorláttal, tokenfejléc küldése nélkül. Ugyanez a kiadás javítja a Drive előnézeteket a mély fotós mappákban: a bélyegkép-/embléma-pásztázás korlátai nem éheztetik tovább a mappákat nagy meghajtókon, a Drive előnézet letöltése fejléc nélkül, az eredeti linkkel és a Drive saját thumbnail végpontjával is újrapróbálkozik, és a sikertelen előnézet hibavárakozása frissítés után nem blokkol. Az 1.2.1 hozta a bélyegkép-javítást minden szolgáltatóra: a Google Drive, OneDrive és Box előnézete megbízhatóan megjelenik Nemóban (tokenfrissítés lekérés előtt, hitelesített Drive-előnézet, OneDrive bélyegkép-hosztok), a sikertelen fájlok nem blokkolják az előnézeti sort, és a fotós mappák korlátozott háttérkörökben telnek fel teljes fájl letöltése nélkül. MEGA és NAS esetén a szolgáltató nem ad előnézetet, ott csak a már letöltött vagy kitűzött fájlok kapnak bélyegképet. Az 1.2.0 hozta a saját NAS támogatást (WebDAV, SMB, SFTP) varázslóval és mentés előtti kapcsolatteszttel, plusz a prémium, kereshető, tagolt Súgót magyarul és angolul minden fő funkcióra.
+**1.2.5 verzió.** Kilépéskori összeomlás javítva (SIGABRT kilépéskor, Qt fatal hiba widget-megsemmisítéskor, éles jelentés 2026-12-25): a tálca helyi menüje most a főablak gyermeke és megmarad (a Qt nem veszi át a tulajdonjogát, ezért a régi szülő nélküli menü felszabadult és lógó mutatót hagyott), minden widget az alkalmazásobjektum fennállása alatt semmisül meg. Ez a kiadás tartalmazza az 1.2.4 rendszerkövetelmény-pontosítást is. Rendszerkövetelmény pontosítva egy Linux Mint 21.3-ról érkezett külső jelentés után: a ZsSync Linux Mint 22 vagy újabb (Ubuntu 24.04 alapú vagy újabb) rendszert igényel, mert a régebbi Mint kiadások tárolójában nincs `python3-pyqt6` csomag, ezért a .deb ott nem települ. A README, a Súgó és a telepítő most ezt egyértelműen kimondja magyarul és angolul, az `install.sh` pedig érthetően elmagyarázza a nem elérhető függőséget nyers apt-hiba helyett. Az 1.2.3 javította a betűméretet: a ZsSync most a rendszer betűtípusát, betűméretét és betűskáláját követi (a Cinnamon és a GNOME beállítását is olvassa, így az egyikben maradt alapérték nem fedi el a beállított skálát), a Beállításokban pedig betűméret-csúszka van (a rendszer méretének 80-150%-a, élő előnézettel), amely mentéskor azonnal érvénybe lép minden nézetben és párbeszédben. A cím- és kártyaméretek is együtt skálázódnak. Az 1.2.2 hozta az OneDrive bélyegképek valódi javítását: a Microsoft a Graph előnézeti képeket a regionális `*-mediap.svc.ms` médiahosztjairól szolgálja ki, amelyeket a bélyegkép-hosztlista elutasított, ezért egyetlen OneDrive előnézet sem érkezett meg (éles napló, 2026-12-25). Most csak ez a szűk végződés engedélyezett, csak https-sel, méret- és formátumkorláttal, tokenfejléc küldése nélkül. Ugyanez a kiadás javítja a Drive előnézeteket a mély fotós mappákban: a bélyegkép-/embléma-pásztázás korlátai nem éheztetik tovább a mappákat nagy meghajtókon, a Drive előnézet letöltése fejléc nélkül, az eredeti linkkel és a Drive saját thumbnail végpontjával is újrapróbálkozik, és a sikertelen előnézet hibavárakozása frissítés után nem blokkol. Az 1.2.1 hozta a bélyegkép-javítást minden szolgáltatóra: a Google Drive, OneDrive és Box előnézete megbízhatóan megjelenik Nemóban (tokenfrissítés lekérés előtt, hitelesített Drive-előnézet, OneDrive bélyegkép-hosztok), a sikertelen fájlok nem blokkolják az előnézeti sort, és a fotós mappák korlátozott háttérkörökben telnek fel teljes fájl letöltése nélkül. MEGA és NAS esetén a szolgáltató nem ad előnézetet, ott csak a már letöltött vagy kitűzött fájlok kapnak bélyegképet. Az 1.2.0 hozta a saját NAS támogatást (WebDAV, SMB, SFTP) varázslóval és mentés előtti kapcsolatteszttel, plusz a prémium, kereshető, tagolt Súgót magyarul és angolul minden fő funkcióra.
 ikonokkal, fiókkártyák szolgáltató-ikonnal, csatolási állapottal,
 tárhelycsíkkal és utolsó szinkronnal, „Új szolgáltatás
 hozzáadása” kártya, rendezettebb Fájlok nézet (név, szinkronállapot,
@@ -151,12 +151,23 @@ adat csak a csatlakoztatott szolgáltató felé megy.
 
 ## Telepítés
 
+### Rendszerkövetelmény
+
+A ZsSync **Linux Mint 22 vagy újabb** rendszert igényel (vagy más
+Ubuntu 24.04 alapú vagy újabb rendszert), 64 bites Intel/AMD
+(amd64) gépen. A régebbi Mint kiadások — például a Linux Mint
+21.3 — tárolójában nincs `python3-pyqt6` csomag, ezért a ZsSync ott
+nem telepíthető; a .deb telepítése teljesítetlen függőség hibával
+megáll. Előbb frissíts Mint 22-re vagy újabbra. Az `install.sh`
+ezt még másolás előtt ellenőrzi, és nyers apt-hiba helyett
+érthetően elmagyarázza.
+
 ### A lehetőség: .deb (javasolt)
 
-Dupla kattintás a `zssync_1.2.3_amd64.deb` fájlra a fájlkezelőben, vagy:
+Dupla kattintás a `zssync_1.2.5_amd64.deb` fájlra a fájlkezelőben, vagy:
 
 ```bash
-sudo apt install ./zssync_1.2.3_amd64.deb
+sudo apt install ./zssync_1.2.5_amd64.deb
 ```
 
 A függőségeket (python3 ≥ 3.10, PyQt6, fuse3, libglib2.0-bin;
@@ -171,7 +182,7 @@ mappádban.
 ### B lehetőség: install.sh (felhasználói, sudo nélkül)
 
 ```bash
-tar -xzf zssync-1.2.3.tar.gz && cd zssync-1.2.3 && ./install.sh
+tar -xzf zssync-1.2.5.tar.gz && cd zssync-1.2.5 && ./install.sh
 ```
 
 A `~/.local/lib/zssync` alá telepít, indítóval a `~/.local/bin/zssync`
@@ -652,7 +663,7 @@ telepítő/eltávolító viselkedését teszt-HOME-os próbák bizonyítják
 
 ```bash
 python3 -m unittest discover -s tests -v
-./packaging/build_deb.sh   # packaging/zssync_1.2.3_amd64.deb készül
+./packaging/build_deb.sh   # packaging/zssync_1.2.5_amd64.deb készül
 SOURCE_DATE_EPOCH=1767225600 ./packaging/build_deb.sh  # reprodukálható
 ```
 

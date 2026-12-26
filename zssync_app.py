@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.2.3).
+"""ZsSync PyQt6 interface (1.2.5).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -340,6 +340,8 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_no_results": "Nincs találat erre a keresésre.",
         "help_sec_start_title": "Első lépések",
         "help_sec_start_body": "A ZsSync a felhő- és NAS-mappáidat a fájlkezelő oldalsávjában jeleníti meg. A fájlok csak megnyitásra töltődnek le, magától semmi nem töltődik le. Fiókot a Fiókok nézetben, az „Új szolgáltatás hozzáadása” kártyával vagy a varázslóval adhatsz hozzá. Több fiókod is lehet, akár ugyanattól a szolgáltatótól.",
+        "help_sec_requirements_title": "Rendszerkövetelmény",
+        "help_sec_requirements_body": "A ZsSync Linux Mint 22 vagy újabb (Ubuntu 24.04 alapú vagy újabb) rendszert igényel, 64 bites Intel/AMD (amd64) gépen. Régebbi Minten — például Linux Mint 21.3-on — a tárolóban nincs python3-pyqt6 csomag, ezért a ZsSync ott nem telepíthető; a .deb telepítése teljesítetlen függőség hibával megáll. Ilyenkor előbb frissítsd a rendszert Mint 22-re vagy újabbra. Az install.sh telepítő ezt még másolás előtt ellenőrzi, és érthetően jelzi, ha egy függőség nem érhető el.",
         "help_sec_providers_title": "Csatlakozás szolgáltatónként",
         "help_sec_providers_body": "Google Drive: saját OAuth-kliens ajánlott, mert a közös klienst a Google korlátozza. A varázsló lépésről lépésre végigvezet a Google Cloud Console-on; a Client ID és a titok csak ezen a gépen marad. Ha a Google figyelmeztet, hogy az alkalmazást nem ellenőrizte: Advanced → Continue → Allow, ez a saját alkalmazásod.\nOneDrive: bejelentkezés a böngészőben, a Microsoft oldalán; utána ellenőrizd a kiválasztott meghajtó nevét és e-mail címét.\nMEGA: e-mail cím és jelszó kell, kétlépcsős kóddal is működik. A jelszó obfuszkált formában, a kétlépcsős kód nyílt szövegként tárolódik a csak általad olvasható beállításfájlban, ezért azt kezeld jelszóként.\nBox: bejelentkezés a böngészőben, a Box saját oldalán; a jelszavadat a ZsSync soha nem látja.",
         "help_sec_nas_title": "Saját NAS (WebDAV, SMB, SFTP)",
@@ -363,7 +365,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_thumbs_title": "Bélyegképek és előnézet",
         "help_sec_thumbs_body": "Böngészéskor nem töltök le teljes fájlt előnézethez. Google Drive, OneDrive és Box esetén a szolgáltató kis előnézeti képét használom a Fájlok nézetben és ikonnak a csatolt mappában; ez a Beállításokban kapcsolható. MEGA és NAS esetén a szolgáltató nem ad előnézetet, ezért ott csak a már letöltött vagy kitűzött fájlok kapnak bélyegképet, a csak felhőben lévők általános ikont mutatnak. A felhőmappákban az előnézet alapból tiltott, hogy a fájlkezelő se töltsön le teljes fájlokat. A kísérleti saját thumbnailer alapból kikapcsolt; csak képfájlokra, idő- és méretkorláttal dolgozik.",
         "help_sec_trouble_title": "Hibaelhárítás",
-        "help_sec_trouble_body": "Csatlakozási hiba: ellenőrizd az internet- vagy hálózati kapcsolatot, a bejelentkezési adatokat, NAS-nál a címet, protokollt és portot. Google Drive-nál a közös kliens korlátozása okozhat hibát; saját OAuth-klienssel ez elkerülhető.\nElakadt csatolás: a Fiókok nézetben állítsd le, majd csatold újra. Ha a program régi példánya vagy duplikált csatolás fut, induláskor felajánlom a leállításukat.\nNapló helye: ~/.local/share/zssync/logs/zssync.log, fiókonként külön rclone-napló is készül ugyanott. A napló titkokat nem tartalmaz.\nHa egy fájl nem töltődik fel, nézd meg a Tevékenység nézetet és a szabad helyet a gépen és a tárhelyen.",
+        "help_sec_trouble_body": "Csatlakozási hiba: ellenőrizd az internet- vagy hálózati kapcsolatot, a bejelentkezési adatokat, NAS-nál a címet, protokollt és portot. Google Drive-nál a közös kliens korlátozása okozhat hibát; saját OAuth-klienssel ez elkerülhető.\nElakadt csatolás: a Fiókok nézetben állítsd le, majd csatold újra. Ha a program régi példánya vagy duplikált csatolás fut, induláskor felajánlom a leállításukat.\nNapló helye: ~/.local/share/zssync/logs/zssync.log, fiókonként külön rclone-napló is készül ugyanott. A napló titkokat nem tartalmaz.\nHa egy fájl nem töltődik fel, nézd meg a Tevékenység nézetet és a szabad helyet a gépen és a tárhelyen.\nTelepítési hiba python3-pyqt6 függőséggel: a rendszer túl régi, Linux Mint 22 vagy újabb kell (lásd Rendszerkövetelmény).",
         "help_sec_safety_title": "Biztonság és adatvédelem",
         "help_sec_safety_body": "Nincs telemetria: az adataid csak ahhoz a szolgáltatóhoz vagy NAS-hoz mennek, amelyet csatlakoztattál, a frissítéskeresés pedig a GitHubhoz. A bejelentkezési adatok a csak általad olvasható beállításfájlban tárolódnak; a jelszavak obfuszkált (elfedett, nem valódi titkosítású) formában, ezért a beállításfájlt kezeld titokként. A telepítő soha nem indít rendszerfrissítést.",
         "about_license": "A ZsSync saját kódja MIT licencű. A felület PyQt6-ot használ (GPLv3, rendszerszintű függőség, nem része a csomagnak); a PyQt6-tal együtt terjesztett változatra a GPLv3 feltételei vonatkoznak. A becsomagolt rclone MIT licencű. Részletek a LICENSE fájlban.",
@@ -448,6 +450,8 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_no_results": "No results for this search.",
         "help_sec_start_title": "Getting started",
         "help_sec_start_body": "ZsSync shows your cloud and NAS folders in the file manager sidebar. Files download only when opened; nothing downloads on its own. Add an account in the Accounts view with the “Add a new service” card or the wizard. You can have several accounts, even with the same provider.",
+        "help_sec_requirements_title": "System requirements",
+        "help_sec_requirements_body": "ZsSync needs Linux Mint 22 or newer (Ubuntu 24.04-based or newer) on a 64-bit Intel/AMD (amd64) computer. On older Mint — for example Linux Mint 21.3 — the repositories have no python3-pyqt6 package, so ZsSync cannot be installed there; the .deb install stops with an unmet-dependency error. Upgrade the system to Mint 22 or newer first. The install.sh installer checks this before copying anything and explains plainly if a dependency is unavailable.",
         "help_sec_providers_title": "Connecting each provider",
         "help_sec_providers_body": "Google Drive: your own OAuth client is recommended because Google limits the shared client. The wizard walks you through Google Cloud Console step by step; the Client ID and secret stay on this computer. If Google warns the app is unverified: Advanced → Continue → Allow; it is your own app.\nOneDrive: sign in in the browser on Microsoft's page, then check the selected drive name and e-mail.\nMEGA: e-mail and password, two-factor code supported. The password is stored obscured and the two-factor code as plain text in the owner-only config file, so treat that file like a password.\nBox: sign in in the browser on Box's own page; ZsSync never sees your password.",
         "help_sec_nas_title": "Own NAS (WebDAV, SMB, SFTP)",
@@ -471,7 +475,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_thumbs_title": "Thumbnails and previews",
         "help_sec_thumbs_body": "Browsing never downloads a whole file for a preview. For Google Drive, OneDrive and Box I use the provider small preview image in the Files view and as the icon in the mounted folder; this can be switched in Settings. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail and cloud-only files keep the generic icon. In cloud folders previews are off by default so the file manager does not download whole files either. The experimental own thumbnailer is off by default and works only on image files, with time and size limits.",
         "help_sec_trouble_title": "Troubleshooting",
-        "help_sec_trouble_body": "Connection error: check the internet or network connection and the sign-in details; for NAS also the address, protocol and port. With Google Drive the shared-client limit can cause failures; your own OAuth client avoids that.\nStuck mount: stop it in the Accounts view, then mount again. If an old instance or duplicate mount is running, I offer to stop it at startup.\nLog location: ~/.local/share/zssync/logs/zssync.log, with a separate rclone log per account in the same place. The log contains no secrets.\nIf a file does not upload, check the Activity view and the free space on this computer and in the storage.",
+        "help_sec_trouble_body": "Connection error: check the internet or network connection and the sign-in details; for NAS also the address, protocol and port. With Google Drive the shared-client limit can cause failures; your own OAuth client avoids that.\nStuck mount: stop it in the Accounts view, then mount again. If an old instance or duplicate mount is running, I offer to stop it at startup.\nLog location: ~/.local/share/zssync/logs/zssync.log, with a separate rclone log per account in the same place. The log contains no secrets.\nIf a file does not upload, check the Activity view and the free space on this computer and in the storage.\nInstall failure mentioning the python3-pyqt6 dependency: the system is too old, Linux Mint 22 or newer is required (see System requirements).",
         "help_sec_safety_title": "Safety and privacy",
         "help_sec_safety_body": "No telemetry: your data goes only to the provider or NAS you connected, and the update check to GitHub. Sign-in data is stored in the owner-only config file; passwords in obscured form (hidden, not real encryption), so treat the config file as a secret. The installer never runs a system update.",
         "about_license": "ZsSync's own code is MIT-licensed. The interface uses PyQt6 (GPLv3, a system dependency, not part of the package); a version distributed together with PyQt6 is subject to the GPLv3 terms. The bundled rclone is MIT-licensed. See the LICENSE file.",
@@ -2885,6 +2889,7 @@ def bundled_rclone_version() -> str:
 #: features are described.
 HELP_SECTIONS = (
     ("help_sec_start_title", "help_sec_start_body"),
+    ("help_sec_requirements_title", "help_sec_requirements_body"),
     ("help_sec_providers_title", "help_sec_providers_body"),
     ("help_sec_nas_title", "help_sec_nas_body"),
     ("help_sec_files_title", "help_sec_files_body"),
@@ -4538,6 +4543,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.tray = None
+        self.tray_menu = None
         self._setup_tray(icon)
 
         # Cheap periodic checks on slow timers, all heavy work in
@@ -5521,7 +5527,14 @@ class MainWindow(QMainWindow):
             self.tray = None  # headless / no tray: window-only mode, no crash
             return
         self.tray = QSystemTrayIcon(app_qicon(), self)
-        menu = QMenu()
+        # Item 69: QSystemTrayIcon.setContextMenu() does not take
+        # ownership of the menu. A parentless local QMenu was freed
+        # when this method returned, leaving the tray with a
+        # dangling context-menu pointer (exit crash, SIGABRT in
+        # QWidget::~QWidget/deleteChildren, live 2026-12-25).
+        # Parent it to the window and keep a reference.
+        menu = QMenu(self)
+        self.tray_menu = menu
         self.tray_show_action = QAction(t(self.lang, "btn_show"), self)
         self.tray_settings_action = QAction(t(self.lang, "btn_settings"), self)
         self.tray_quit_action = QAction(t(self.lang, "btn_quit"), self)
@@ -8268,7 +8281,25 @@ def main(argv: list[str] | None = None) -> int:
         ConnectWizard(window).exec()
         window.refresh()
         window._refresh_about_async()
-    return app.exec()
+    rc = app.exec()
+    # Item 69: destroy every widget while the QApplication still
+    # exists. Returning straight from app.exec() left the order
+    # to frame teardown, which can free the QApplication before
+    # the main window; destroying QWidgets after that is a Qt
+    # fatal error (SIGABRT in QWidget::~QWidget/deleteChildren,
+    # live crash report 2026-12-25 20:55).
+    window_holder.clear()
+    if server is not None:
+        try:
+            server.close()
+        except Exception:
+            pass
+    window.hide()
+    window.deleteLater()
+    app.processEvents()
+    del window
+    app.processEvents()
+    return rc
 
 
 if __name__ == "__main__":
