@@ -192,9 +192,22 @@ class TestReadableUi(unittest.TestCase):
             self.assertGreaterEqual(app_mod.system_text_scale(), 0.8)
 
     def test_windows_fit_and_do_not_clip(self):
-        window = self._window()
+        # Isolate from the font-scale test above: measure at 1.0
+        # with an empty font cache, at the window minimum width.
+        import tempfile
+        with tempfile.TemporaryDirectory() as data_home:
+            with mock.patch.dict(
+                    os.environ,
+                    {"ZSSYNC_FONT_SCALE": "1.0",
+                     "XDG_DATA_HOME": data_home}):
+                app_mod.apply_system_font(self.qt_app)
+                window = self._window()
+                window.resize(800, 600)
         window.show()
-        self.qt_app.processEvents()
+        for _ in range(20):
+            self.qt_app.processEvents()
+            import time
+            time.sleep(0.02)
         avail = self.qt_app.primaryScreen().availableGeometry()
         self.assertLessEqual(window.width(), avail.width())
         self.assertLessEqual(window.height(), avail.height())

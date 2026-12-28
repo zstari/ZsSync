@@ -324,10 +324,13 @@ class HelpWidgetTests(unittest.TestCase):
         qt = QApplication.instance() or QApplication([])
         self.assertIsNotNone(qt)
 
-        class Window:
+        from PyQt6.QtWidgets import QWidget
+
+        class Window(QWidget):
             lang = "hu"
 
-        dialog = app.HelpDialog(Window())
+        window = Window()
+        dialog = app.HelpDialog(window)
         total = len(dialog.section_cards)
         self.assertGreaterEqual(total, 14)
         dialog._filter_sections("NAS")

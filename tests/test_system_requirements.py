@@ -1,8 +1,9 @@
-"""Item 68: Linux Mint 22+ system requirement, stated everywhere.
+"""Item 68/71: major-distribution requirement, stated everywhere.
 
 External report 2026-12-25: on Linux Mint 21.3 the .deb install
 fails because there is no python3-pyqt6 package. Zsolt's decision:
-Mint 22 or newer. The README (HU/EN), Help, package description and
+Ubuntu 24.04-based or newer on the major distributions. The
+README (HU/EN), Help, package description and
 installer must say so plainly, and install.sh must explain an
 unavailable dependency instead of a raw apt error, copying nothing.
 """
@@ -27,22 +28,27 @@ def read(name):
 
 class TestRequirementStated(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(core.__version__, "1.2.5")
+        self.assertEqual(core.__version__, "1.3.0")
 
     def test_readme_en(self):
         text = read("README.md")
-        for needle in ("System requirements", "Linux Mint 22 or newer",
-                       "Ubuntu\n24.04-based or newer", "Linux Mint 21.3",
+        for needle in ("System requirements",
+                       "major Linux distributions",
+                       "Linux Mint\n22 or newer", "Kubuntu",
+                       "Ubuntu 24.04-based or newer",
+                       "Linux Mint 21.3",
                        "`python3-pyqt6`", "cannot be\ninstalled there"):
             self.assertIn(needle, text)
 
     def test_readme_hu(self):
         text = read("README.hu.md")
         for needle in ("Rendszerkövetelmény",
-                       "Linux Mint 22 vagy újabb",
+                       "nagy Linux disztribúciókon",
+                       "Linux Mint 22 vagy",
+                       "Kubuntu",
                        "Ubuntu 24.04 alapú vagy újabb",
-                       "Linux Mint\n21.3", "`python3-pyqt6`",
-                       "nem telepíthető"):
+                       "Linux Mint 21.3-on", "`python3-pyqt6`",
+                       "nem\ntelepíthető"):
             self.assertIn(needle, text)
 
     def test_help_both_languages(self):
@@ -61,15 +67,14 @@ class TestRequirementStated(unittest.TestCase):
         hu = core.STRINGS["hu"]["help_body"]
         en = core.STRINGS["en"]["help_body"]
         self.assertIn("RENDSZERKÖVETELMÉNY", hu)
-        self.assertIn("Linux Mint 22 vagy újabb", hu)
+        self.assertIn("nagy Linux disztribúciók", hu)
         self.assertIn("SYSTEM REQUIREMENTS", en)
-        self.assertIn("Linux Mint 22 or newer", en)
+        self.assertIn("major Linux distributions", en)
 
     def test_deb_description(self):
         build = read("packaging/build_deb.sh")
-        self.assertIn("Requires Linux Mint 22 or newer", build)
-        self.assertIn("Linux Mint 22 vagy újabb rendszer kell hozzá",
-                      build)
+        self.assertIn("major Linux\n distributions", build)
+        self.assertIn("nagy Linux disztribúciókra", build)
 
 
 class TestInstallerUnavailableDependency(unittest.TestCase):

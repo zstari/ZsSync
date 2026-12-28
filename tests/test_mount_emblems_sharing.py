@@ -668,10 +668,12 @@ class TestHelpAbout(Base):
         self.assertEqual(window.help_btn.text(), "Súgó")
         self.assertEqual(window.about_btn.text(), "Névjegy")
         help_dialog = app_mod.HelpDialog(window)
-        from PyQt6.QtWidgets import QPlainTextEdit, QLabel
-        body = help_dialog.findChild(QPlainTextEdit).toPlainText()
-        self.assertIn("HELYREÁLLÍTÁS ÚJ GÉPEN", body)
-        self.assertIn("TITKOSÍTOTT MAPPA", body)
+        from PyQt6.QtWidgets import QLabel
+        body = " ".join(
+            title + " " + text
+            for _card, title, text in help_dialog.section_cards)
+        self.assertIn("Titkosított mappa", body)
+        self.assertIn("Rendszerkövetelmény", body)
         help_dialog.close()
         about = app_mod.AboutDialog(window)
         labels = " ".join(lbl.text()

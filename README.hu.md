@@ -1,6 +1,7 @@
 # ZsSync
 
-Felhőszinkron Linuxra, a gyári Google Drive / OneDrive kliensek
+Felhőszinkron a nagy Linux disztribúciókra, a gyári Google Drive /
+OneDrive kliensek
 élményével: a felhőmappáid megjelennek a fájlkezelő oldalsávjában,
 a fájlok csak megnyitásra töltődnek le, és minden magyarul és
 angolul is elérhető.
@@ -16,14 +17,25 @@ csatlakoztatható egyszerre, mindegyik saját oldalsáv-bejegyzéssel.
 [Harmadik féltől származó összetevők](NOTICE.md) ·
 [Közreműködés](CONTRIBUTING.md) · [English](README.md)
 
+![ZsSync Fiókok nézet](docs/screenshots/zssync-accounts.png)
+
+*Fiókok nézet.*
+
+<img src="docs/screenshots/zssync-settings.png" alt="ZsSync Beállítások" width="560">
+
+*Beállítások: nyelv, téma és betűméret.*
+
 ## Funkciók
 
 - **Fájlok csak megnyitásra.** A felhőmappa mindent listáz, de fájl
   csak megnyitásra vagy kitűzésre töltődik le. Böngészéskor és
   fotóelőnézetnél sosem töltődik le teljes fájl: a bélyegkép a
   szolgáltató kis előnézeti képéből készül, ahol van ilyen.
-- **Állapotjelzések Nemóban:** zöld pipa (gépen van), kék felhő
-  (csak felhőben), szinkron nyilak, hiba/ütközés és megosztás jel.
+- **Fájlkezelő-integráció** Nemóban, Nautilusban (GNOME) és
+  Dolphinban (KDE): oldalsáv-bejegyzés és jobbklikkes műveletek
+  mindháromban, állapotjelzések Nemóban és Nautilusban (zöld
+  pipa = gépen van, kék felhő = csak felhőben, szinkron nyilak,
+  hiba/ütközés és megosztás jel).
 - **Kitűzés.** Jobb klikk egy fájlon vagy mappán → *Mindig
   elérhető legyen* az offline másolathoz; a *Hely felszabadítása*
   törli a helyi másolatot. A fájl mindkét esetben a felhőben marad.
@@ -52,12 +64,14 @@ csatlakoztatható egyszerre, mindegyik saját oldalsáv-bejegyzéssel.
 
 ## Rendszerkövetelmény
 
-A ZsSync **Linux Mint 22 vagy újabb** rendszert igényel (vagy más
-Ubuntu 24.04 alapú vagy újabb rendszert), 64 bites Intel/AMD
-(amd64) gépen. A régebbi Mint kiadások — például a Linux Mint
-21.3 — tárolójában nincs `python3-pyqt6` csomag, ezért a ZsSync ott
-nem telepíthető; a .deb telepítése teljesítetlen függőség hibával
-megáll. Előbb frissíts Mint 22-re vagy újabbra.
+A ZsSync a **nagy Linux disztribúciókon** működik .deb csomaggal:
+Ubuntu és Ubuntu alapú rendszerek (például Linux Mint 22 vagy
+újabb, Kubuntu), Debian alapú rendszerek, 64 bites Intel/AMD
+(amd64) gépen. Ubuntu 24.04 alapú vagy újabb rendszer kell, ahol
+elérhető a `python3-pyqt6` csomag. Régebbi rendszeren — például
+Linux Mint 21.3-on — ez nincs meg, ezért a ZsSync ott nem
+telepíthető; a .deb telepítése teljesítetlen függőség hibával
+megáll. Ilyenkor előbb frissítsd a rendszert.
 
 ## Telepítés
 
@@ -66,13 +80,13 @@ Töltsd le a legújabb `.deb` csomagot a
 kattints rá duplán a fájlkezelőben, vagy:
 
 ```bash
-sudo apt install ./zssync_1.2.5_amd64.deb
+sudo apt install ./zssync_1.3.0_amd64.deb
 ```
 
 A függőségeket a csomagkezelő telepíti; a telepítés nem indít
-rendszerfrissítést. Az automatikus indulást és a Nemo jobb klikk
-akciókat a ZsSync első indításkor állítja be a saját home
-mappádban.
+rendszerfrissítést. Az automatikus indulást és a fájlkezelő
+jobbklikkes műveleteket (Nemo, Nautilus, Dolphin) a ZsSync első
+indításkor állítja be a saját home mappádban.
 
 Alternatíva sudo nélkül: csomagold ki a forrásarchívumot, és
 futtasd az `./install.sh` parancsot. Előbb ellenőrzi a

@@ -47,6 +47,16 @@ class TestSettingsFontScale(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_QT, "PyQt6 not available")
 class TestSystemFontDetection(unittest.TestCase):
+    def setUp(self):
+        # Font cache must never land in the real home during tests.
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env = mock.patch.dict(
+            os.environ, {"XDG_DATA_HOME": self._tmp.name})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+        self.addCleanup(self._tmp.cleanup)
+
     def _gsettings(self, values):
         def fake(schema, key):
             return values.get((schema, key))
@@ -110,7 +120,7 @@ class TestSystemFontDetection(unittest.TestCase):
     def test_stylesheet_titles_scale_with_base(self):
         small = app_mod.build_stylesheet(True, 11.0)
         large = app_mod.build_stylesheet(True, 16.0)
-        self.assertIn("font-size: 16.0pt", small)   # title 11 x 1.45
+        self.assertIn("font-size: 15.9pt", small)   # title 11 x 1.45
         self.assertIn("font-size: 23.2pt", large)   # title 16 x 1.45
         self.assertNotEqual(small, large)
         # Both themes carry the slider styling.
@@ -139,7 +149,7 @@ class TestFontSizeWiring(unittest.TestCase):
             self.assertEqual(APP_SRC.count(f'"{key}":'), 2, key)
 
     def test_version(self):
-        self.assertEqual(core.__version__, "1.2.5")
+        self.assertEqual(core.__version__, "1.3.0")
         self.assertIn("font_scale_percent", CORE_SRC)
 
 

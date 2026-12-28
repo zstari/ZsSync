@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.2.5).
+"""ZsSync PyQt6 interface (1.3.0).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -18,6 +18,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -341,13 +342,13 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_start_title": "Első lépések",
         "help_sec_start_body": "A ZsSync a felhő- és NAS-mappáidat a fájlkezelő oldalsávjában jeleníti meg. A fájlok csak megnyitásra töltődnek le, magától semmi nem töltődik le. Fiókot a Fiókok nézetben, az „Új szolgáltatás hozzáadása” kártyával vagy a varázslóval adhatsz hozzá. Több fiókod is lehet, akár ugyanattól a szolgáltatótól.",
         "help_sec_requirements_title": "Rendszerkövetelmény",
-        "help_sec_requirements_body": "A ZsSync Linux Mint 22 vagy újabb (Ubuntu 24.04 alapú vagy újabb) rendszert igényel, 64 bites Intel/AMD (amd64) gépen. Régebbi Minten — például Linux Mint 21.3-on — a tárolóban nincs python3-pyqt6 csomag, ezért a ZsSync ott nem telepíthető; a .deb telepítése teljesítetlen függőség hibával megáll. Ilyenkor előbb frissítsd a rendszert Mint 22-re vagy újabbra. Az install.sh telepítő ezt még másolás előtt ellenőrzi, és érthetően jelzi, ha egy függőség nem érhető el.",
+        "help_sec_requirements_body": "A ZsSync a nagy Linux disztribúciókon működik .deb csomaggal: Ubuntu és Ubuntu alapú rendszerek (például Linux Mint 22 vagy újabb, Kubuntu), Debian alapú rendszerek, 64 bites Intel/AMD (amd64) gépen. Ubuntu 24.04 alapú vagy újabb rendszer kell, ahol elérhető a python3-pyqt6 csomag; régebbi rendszeren — például Linux Mint 21.3-on — ez nincs meg, ezért a .deb telepítése teljesítetlen függőség hibával megáll. Ilyenkor előbb frissítsd a rendszert. A fájlkezelő-integráció Nemóban, Nautilusban (GNOME) és Dolphinban (KDE) működik. Az install.sh telepítő a függőségeket még másolás előtt ellenőrzi, és érthetően jelzi, ha valami nem elérhető.",
         "help_sec_providers_title": "Csatlakozás szolgáltatónként",
         "help_sec_providers_body": "Google Drive: saját OAuth-kliens ajánlott, mert a közös klienst a Google korlátozza. A varázsló lépésről lépésre végigvezet a Google Cloud Console-on; a Client ID és a titok csak ezen a gépen marad. Ha a Google figyelmeztet, hogy az alkalmazást nem ellenőrizte: Advanced → Continue → Allow, ez a saját alkalmazásod.\nOneDrive: bejelentkezés a böngészőben, a Microsoft oldalán; utána ellenőrizd a kiválasztott meghajtó nevét és e-mail címét.\nMEGA: e-mail cím és jelszó kell, kétlépcsős kóddal is működik. A jelszó obfuszkált formában, a kétlépcsős kód nyílt szövegként tárolódik a csak általad olvasható beállításfájlban, ezért azt kezeld jelszóként.\nBox: bejelentkezés a böngészőben, a Box saját oldalán; a jelszavadat a ZsSync soha nem látja.",
         "help_sec_nas_title": "Saját NAS (WebDAV, SMB, SFTP)",
         "help_sec_nas_body": "Válaszd a „Saját NAS” típust, majd a protokollt: WebDAV, SMB vagy SFTP. WebDAV-nál a teljes címet add meg (pl. https://nas.local:5006/dav), SMB/SFTP-nél a gép nevét vagy IP-címét, szükség esetén porttal. Opcionálisan megadhatod, melyik mappát csatoljam a NAS-ról. Mentés előtt a „Kapcsolat tesztelése” gombbal ellenőrizheted az adatokat; a teszt semmit nem ment el. A jelszó obfuszkált formában tárolódik a csak általad olvasható beállításfájlban, naplóba soha nem kerül. SFTP-nél az első csatlakozáskor rögzítem a szerver kulcsát, későbbi kulcsváltozásnál megtagadom a csatlakozást. A NAS-fiók ugyanúgy csatolható, kitűzhető és szinkronizálható, mint a többi; megosztási linket és kukát a ZsSync NAS-nál nem ad, azt a NAS felületén intézd. Tárhelyadatot csak akkor mutatok, ha a szerver közli.",
         "help_sec_files_title": "Fájlok megnyitása, kitűzése, felszabadítása",
-        "help_sec_files_body": "Megnyitásra a fájl letöltődik a gyorsítótárba, és a módosításod feltöltődik. Jobb kattintással a fájlkezelőben, vagy a Fájlok nézetben kitűzheted („Mindig elérhető legyen”), így internet nélkül is elérhető marad, és a kitűzött másolat automatikusan frissül, ha a felhőben változik. A „Hely felszabadítása” a helyi másolatot törli, a felhőben vagy NAS-on lévő fájl megmarad. Fel nem töltött módosítást sosem törlök: ilyenkor a felszabadítást megtagadom, amíg a feltöltés meg nem történik. Állapotjelzések: zöld pipa = ezen a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizálás, piros = hiba vagy ütközés.",
+        "help_sec_files_body": "Megnyitásra a fájl letöltődik a gyorsítótárba, és a módosításod feltöltődik. Jobb kattintással a fájlkezelőben, vagy a Fájlok nézetben kitűzheted („Mindig elérhető legyen”), így internet nélkül is elérhető marad, és a kitűzött másolat automatikusan frissül, ha a felhőben változik. A „Hely felszabadítása” a helyi másolatot törli, a felhőben vagy NAS-on lévő fájl megmarad. Fel nem töltött módosítást sosem törlök: ilyenkor a felszabadítást megtagadom, amíg a feltöltés meg nem történik. Állapotjelzések Nemóban és Nautilusban: zöld pipa = ezen a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizálás, piros = hiba vagy ütközés. Dolphinban a jobbklikkes ZsSync menü és az oldalsáv-bejegyzés működik, állapotjelzés ott nem jelenik meg.",
         "help_sec_share_title": "Megosztás és visszavonás",
         "help_sec_share_body": "Google Drive, OneDrive és Box esetén kérhetsz megosztási linket: korlátozott (csak meghívottak), nyilvános megtekintő vagy nyilvános szerkesztő, illetve meghívhatsz valakit e-mailben megtekintésre vagy szerkesztésre. Alapértelmezés a korlátozott megosztás; nyilvános link csak külön választással készül, és küldés előtt mindig megerősítést kérek. Amit a szolgáltató nem enged, azt a párbeszédablak kimondja. A link visszavonása után a link nem működik, de akit e-mailben meghívtál, annak a hozzáférése megmaradhat; őket a szolgáltató webes felületén távolítsd el. MEGA, NAS és titkosított mappa esetén megosztási linket a ZsSync nem ad.",
         "help_sec_crypt_title": "Titkosított mappa",
@@ -365,10 +366,12 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_thumbs_title": "Bélyegképek és előnézet",
         "help_sec_thumbs_body": "Böngészéskor nem töltök le teljes fájlt előnézethez. Google Drive, OneDrive és Box esetén a szolgáltató kis előnézeti képét használom a Fájlok nézetben és ikonnak a csatolt mappában; ez a Beállításokban kapcsolható. MEGA és NAS esetén a szolgáltató nem ad előnézetet, ezért ott csak a már letöltött vagy kitűzött fájlok kapnak bélyegképet, a csak felhőben lévők általános ikont mutatnak. A felhőmappákban az előnézet alapból tiltott, hogy a fájlkezelő se töltsön le teljes fájlokat. A kísérleti saját thumbnailer alapból kikapcsolt; csak képfájlokra, idő- és méretkorláttal dolgozik.",
         "help_sec_trouble_title": "Hibaelhárítás",
-        "help_sec_trouble_body": "Csatlakozási hiba: ellenőrizd az internet- vagy hálózati kapcsolatot, a bejelentkezési adatokat, NAS-nál a címet, protokollt és portot. Google Drive-nál a közös kliens korlátozása okozhat hibát; saját OAuth-klienssel ez elkerülhető.\nElakadt csatolás: a Fiókok nézetben állítsd le, majd csatold újra. Ha a program régi példánya vagy duplikált csatolás fut, induláskor felajánlom a leállításukat.\nNapló helye: ~/.local/share/zssync/logs/zssync.log, fiókonként külön rclone-napló is készül ugyanott. A napló titkokat nem tartalmaz.\nHa egy fájl nem töltődik fel, nézd meg a Tevékenység nézetet és a szabad helyet a gépen és a tárhelyen.\nTelepítési hiba python3-pyqt6 függőséggel: a rendszer túl régi, Linux Mint 22 vagy újabb kell (lásd Rendszerkövetelmény).",
+        "help_sec_trouble_body": "Csatlakozási hiba: ellenőrizd az internet- vagy hálózati kapcsolatot, a bejelentkezési adatokat, NAS-nál a címet, protokollt és portot. Google Drive-nál a közös kliens korlátozása okozhat hibát; saját OAuth-klienssel ez elkerülhető.\nElakadt csatolás: a Fiókok nézetben állítsd le, majd csatold újra. Ha a program régi példánya vagy duplikált csatolás fut, induláskor felajánlom a leállításukat.\nNapló helye: ~/.local/share/zssync/logs/zssync.log, fiókonként külön rclone-napló is készül ugyanott. A napló titkokat nem tartalmaz.\nHa egy fájl nem töltődik fel, nézd meg a Tevékenység nézetet és a szabad helyet a gépen és a tárhelyen.\nTelepítési hiba python3-pyqt6 függőséggel: a rendszer túl régi, Ubuntu 24.04 alapú vagy újabb rendszer kell (lásd Rendszerkövetelmény).",
         "help_sec_safety_title": "Biztonság és adatvédelem",
         "help_sec_safety_body": "Nincs telemetria: az adataid csak ahhoz a szolgáltatóhoz vagy NAS-hoz mennek, amelyet csatlakoztattál, a frissítéskeresés pedig a GitHubhoz. A bejelentkezési adatok a csak általad olvasható beállításfájlban tárolódnak; a jelszavak obfuszkált (elfedett, nem valódi titkosítású) formában, ezért a beállításfájlt kezeld titokként. A telepítő soha nem indít rendszerfrissítést.",
-        "about_license": "A ZsSync saját kódja MIT licencű. A felület PyQt6-ot használ (GPLv3, rendszerszintű függőség, nem része a csomagnak); a PyQt6-tal együtt terjesztett változatra a GPLv3 feltételei vonatkoznak. A becsomagolt rclone MIT licencű. Részletek a LICENSE fájlban.",
+        "about_license": "Licenc: MIT. Készítő: Zsolt Tari.",
+        "about_author": "Készítő: Zsolt Tari",
+        "update_unmount_busy": "A frissítés telepítése előtt nem sikerült leállítani egy csatolást, valószínűleg nyitott fájl vagy program használja. Zárd be a felhőmappából megnyitott fájlokat és programokat, majd próbáld újra. A jelenlegi verzió változatlanul működik. Újrapróbálod?",
     },
     "en": {
         "crypt_password": "Encryption password (at least 12 characters):",
@@ -451,13 +454,13 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_start_title": "Getting started",
         "help_sec_start_body": "ZsSync shows your cloud and NAS folders in the file manager sidebar. Files download only when opened; nothing downloads on its own. Add an account in the Accounts view with the “Add a new service” card or the wizard. You can have several accounts, even with the same provider.",
         "help_sec_requirements_title": "System requirements",
-        "help_sec_requirements_body": "ZsSync needs Linux Mint 22 or newer (Ubuntu 24.04-based or newer) on a 64-bit Intel/AMD (amd64) computer. On older Mint — for example Linux Mint 21.3 — the repositories have no python3-pyqt6 package, so ZsSync cannot be installed there; the .deb install stops with an unmet-dependency error. Upgrade the system to Mint 22 or newer first. The install.sh installer checks this before copying anything and explains plainly if a dependency is unavailable.",
+        "help_sec_requirements_body": "ZsSync works on the major Linux distributions with a .deb package: Ubuntu and Ubuntu-based systems (for example Linux Mint 22 or newer, Kubuntu) and Debian-based systems, on a 64-bit Intel/AMD (amd64) computer. It needs an Ubuntu 24.04-based or newer system where the python3-pyqt6 package is available; on older systems — for example Linux Mint 21.3 — that package is missing, so the .deb install stops with an unmet-dependency error. Upgrade the system first in that case. File-manager integration works in Nemo, Nautilus (GNOME) and Dolphin (KDE). The install.sh installer checks dependencies before copying anything and explains plainly if something is unavailable.",
         "help_sec_providers_title": "Connecting each provider",
         "help_sec_providers_body": "Google Drive: your own OAuth client is recommended because Google limits the shared client. The wizard walks you through Google Cloud Console step by step; the Client ID and secret stay on this computer. If Google warns the app is unverified: Advanced → Continue → Allow; it is your own app.\nOneDrive: sign in in the browser on Microsoft's page, then check the selected drive name and e-mail.\nMEGA: e-mail and password, two-factor code supported. The password is stored obscured and the two-factor code as plain text in the owner-only config file, so treat that file like a password.\nBox: sign in in the browser on Box's own page; ZsSync never sees your password.",
         "help_sec_nas_title": "Own NAS (WebDAV, SMB, SFTP)",
         "help_sec_nas_body": "Choose “Own NAS”, then the protocol: WebDAV, SMB or SFTP. For WebDAV enter the full address (e.g. https://nas.local:5006/dav); for SMB/SFTP the host name or IP address, with a port if needed. Optionally pick which folder on the NAS to mount. Before saving, “Test connection” checks the details without saving anything. The password is stored obscured in the owner-only config file and never reaches a log. For SFTP the server key is pinned on first connection and later key changes are refused. A NAS account mounts, pins and syncs like the others; ZsSync gives no sharing link or trash for NAS, use the NAS interface for those. Storage figures are shown only if the server reports them.",
         "help_sec_files_title": "Opening, pinning and freeing files",
-        "help_sec_files_body": "Opening a file downloads it into the cache, and your changes upload back. Right-click in the file manager, or use the Files view, to pin it (“Always keep on this device”) so it stays available offline; pinned copies refresh automatically when the cloud copy changes. “Free up space” deletes the local copy; the file in the cloud or on the NAS stays. An un-uploaded change is never deleted: freeing is refused until the upload happens. Status emblems: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error or conflict.",
+        "help_sec_files_body": "Opening a file downloads it into the cache, and your changes upload back. Right-click in the file manager, or use the Files view, to pin it (“Always keep on this device”) so it stays available offline; pinned copies refresh automatically when the cloud copy changes. “Free up space” deletes the local copy; the file in the cloud or on the NAS stays. An un-uploaded change is never deleted: freeing is refused until the upload happens. Status emblems in Nemo and Nautilus: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error or conflict. In Dolphin the right-click ZsSync menu and the sidebar entry work; status emblems do not appear there.",
         "help_sec_share_title": "Sharing and revoking",
         "help_sec_share_body": "For Google Drive, OneDrive and Box you can get a sharing link: restricted (invited people only), public view or public edit, or invite someone by e-mail to view or edit. Restricted is the default; a public link is created only if you choose it, and I always ask for confirmation before sending. Whatever the provider does not allow is stated in the dialog. After revoking, the link stops working, but people invited by e-mail may keep access; remove them on the provider's website. ZsSync gives no sharing link for MEGA, NAS or the encrypted folder.",
         "help_sec_crypt_title": "Encrypted folder",
@@ -475,10 +478,12 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_thumbs_title": "Thumbnails and previews",
         "help_sec_thumbs_body": "Browsing never downloads a whole file for a preview. For Google Drive, OneDrive and Box I use the provider small preview image in the Files view and as the icon in the mounted folder; this can be switched in Settings. MEGA and NAS offer no provider preview, so there only already downloaded or pinned files get a thumbnail and cloud-only files keep the generic icon. In cloud folders previews are off by default so the file manager does not download whole files either. The experimental own thumbnailer is off by default and works only on image files, with time and size limits.",
         "help_sec_trouble_title": "Troubleshooting",
-        "help_sec_trouble_body": "Connection error: check the internet or network connection and the sign-in details; for NAS also the address, protocol and port. With Google Drive the shared-client limit can cause failures; your own OAuth client avoids that.\nStuck mount: stop it in the Accounts view, then mount again. If an old instance or duplicate mount is running, I offer to stop it at startup.\nLog location: ~/.local/share/zssync/logs/zssync.log, with a separate rclone log per account in the same place. The log contains no secrets.\nIf a file does not upload, check the Activity view and the free space on this computer and in the storage.\nInstall failure mentioning the python3-pyqt6 dependency: the system is too old, Linux Mint 22 or newer is required (see System requirements).",
+        "help_sec_trouble_body": "Connection error: check the internet or network connection and the sign-in details; for NAS also the address, protocol and port. With Google Drive the shared-client limit can cause failures; your own OAuth client avoids that.\nStuck mount: stop it in the Accounts view, then mount again. If an old instance or duplicate mount is running, I offer to stop it at startup.\nLog location: ~/.local/share/zssync/logs/zssync.log, with a separate rclone log per account in the same place. The log contains no secrets.\nIf a file does not upload, check the Activity view and the free space on this computer and in the storage.\nInstall failure mentioning the python3-pyqt6 dependency: the system is too old, an Ubuntu 24.04-based or newer system is required (see System requirements).",
         "help_sec_safety_title": "Safety and privacy",
         "help_sec_safety_body": "No telemetry: your data goes only to the provider or NAS you connected, and the update check to GitHub. Sign-in data is stored in the owner-only config file; passwords in obscured form (hidden, not real encryption), so treat the config file as a secret. The installer never runs a system update.",
-        "about_license": "ZsSync's own code is MIT-licensed. The interface uses PyQt6 (GPLv3, a system dependency, not part of the package); a version distributed together with PyQt6 is subject to the GPLv3 terms. The bundled rclone is MIT-licensed. See the LICENSE file.",
+        "about_license": "Licence: MIT. Created by Zsolt Tari.",
+        "about_author": "Created by Zsolt Tari",
+        "update_unmount_busy": "A mount could not be stopped before installing the update; an open file or program is probably using it. Close files and programs opened from the cloud folder, then try again. The current version still works unchanged. Try again?",
     },
 }
 
@@ -577,21 +582,84 @@ def modal_parent(window):
 # ---------------------------------------------------------------------------
 
 def _gsettings_get(schema: str, key: str) -> str | None:
+    """One desktop setting, gsettings first, dconf as fallback.
+
+    Item 73 (live, 1.2.5): the font size came back small after a
+    restart/update. A single read path that fails or returns the
+    schema default in that moment must not shrink the interface,
+    so a failed gsettings read falls back to reading the same
+    value from dconf directly.
+    """
     exe = shutil.which("gsettings")
-    if not exe:
-        return None
-    try:
-        res = subprocess.run([exe, "get", schema, key],
-                             capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if res.returncode != 0:
-        return None
-    return res.stdout.strip().strip("'\"") or None
+    if exe:
+        try:
+            res = subprocess.run([exe, "get", schema, key],
+                                 capture_output=True, text=True,
+                                 timeout=5)
+            if res.returncode == 0:
+                value = res.stdout.strip().strip("'\"")
+                if value:
+                    return value
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    dconf = shutil.which("dconf")
+    if dconf:
+        path = "/" + schema.replace(".", "/") + "/" + key
+        try:
+            res = subprocess.run([dconf, "read", path],
+                                 capture_output=True, text=True,
+                                 timeout=5)
+            if res.returncode == 0:
+                return res.stdout.strip().strip("'\"") or None
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return None
 
 
 _FONT_SCHEMAS = ("org.cinnamon.desktop.interface",
                  "org.gnome.desktop.interface")
+
+
+def _font_cache_file() -> Path:
+    data_home = Path(os.environ.get("XDG_DATA_HOME")
+                     or Path.home() / ".local" / "share")
+    return data_home / "zssync" / "font-cache.json"
+
+
+def _read_font_cache() -> dict:
+    try:
+        data = json.loads(
+            _font_cache_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_font_cache(scale: float, family, size) -> None:
+    """Remember the last system font actually read (item 73).
+
+    Only a value read from the desktop is stored, and it is only
+    used when a later read fails completely -- an explicit system
+    value (including scale 1.0) always wins over the cache, so
+    resetting the system scale still takes effect.
+    """
+    cached = _read_font_cache()
+    if (cached.get("scale") == scale
+            and cached.get("family") == family
+            and cached.get("size") == size):
+        return  # unchanged: do not rewrite every minute
+    try:
+        target = _font_cache_file()
+        if target.is_symlink() or target.parent.is_symlink():
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        core._atomic_write(
+            target,
+            json.dumps({"scale": scale, "family": family,
+                        "size": size}),
+            0o600, base=target.parent.parent)
+    except (OSError, ValueError):
+        pass
 
 
 def _parse_text_scale(value) -> float | None:
@@ -604,32 +672,48 @@ def _parse_text_scale(value) -> float | None:
     return None
 
 
-def system_text_scale() -> float:
-    """Desktop text scaling (Cinnamon/GNOME), clamped to a sane range.
-
-    Item 67 (live, 1.2.2): the font size did not follow the system.
-    Both schemas are read: a non-default scale in either one wins,
-    so a default 1.0 left in the other schema can no longer mask
-    the scale the user actually set (Cinnamon Fonts writes the
-    cinnamon schema, GNOME large-text the gnome one).
-    ZSSYNC_FONT_SCALE overrides it (tests/screenshots); an unreadable
-    or absurd value falls back to 1.0, never to tiny type.
-    """
-    raw = os.environ.get("ZSSYNC_FONT_SCALE")
-    if raw:
-        scale = _parse_text_scale(raw)
-        if scale is not None:
-            return scale
+def _read_system_text_scale() -> float | None:
+    """Scale from the desktop, or None when nothing could be read."""
     scales = []
     for schema in _FONT_SCHEMAS:
         scale = _parse_text_scale(
             _gsettings_get(schema, "text-scaling-factor"))
         if scale is not None:
             scales.append(scale)
+    if not scales:
+        return None
     for scale in scales:
         if abs(scale - 1.0) > 0.001:
             return scale
-    return scales[0] if scales else 1.0
+    return scales[0]
+
+
+def system_text_scale() -> float:
+    """Desktop text scaling (Cinnamon/GNOME), clamped to a sane range.
+
+    Item 67: both schemas are read, a non-default scale in either
+    one wins. Item 73: when the desktop value cannot be read at
+    all (early autostart, broken session bus), the last scale
+    actually read is reused instead of silently shrinking to 1.0;
+    an explicit system value always wins over that cache.
+    ZSSYNC_FONT_SCALE overrides it (tests/screenshots).
+    """
+    raw = os.environ.get("ZSSYNC_FONT_SCALE")
+    if raw:
+        scale = _parse_text_scale(raw)
+        if scale is not None:
+            return scale
+    scale = _read_system_text_scale()
+    if scale is not None:
+        family, size = _read_system_font()
+        _write_font_cache(scale, family, size)
+        return scale
+    cached = _parse_text_scale(_read_font_cache().get("scale"))
+    if cached is not None:
+        log.warning("font: system scale unreadable, reusing last "
+                    "known scale %.2f", cached)
+        return cached
+    return 1.0
 
 
 def parse_font_name(value) -> tuple[str | None, float | None]:
@@ -647,7 +731,34 @@ def parse_font_name(value) -> tuple[str | None, float | None]:
     return value.strip() or None, None
 
 
-def system_font() -> tuple[str | None, float | None]:
+def _kde_system_font() -> tuple[str | None, float | None]:
+    """KDE font from kdeglobals ([General] font=Family,Size,...)."""
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME")
+                       or Path.home() / ".config")
+    try:
+        text = (config_home / "kdeglobals").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return None, None
+    section = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1]
+        elif section == "General" and stripped.startswith("font="):
+            parts = stripped[5:].split(",")
+            if len(parts) >= 2:
+                try:
+                    size = float(parts[1])
+                except ValueError:
+                    size = None
+                if size is not None and 6.0 <= size <= 32.0:
+                    return parts[0].strip() or None, size
+            return parts[0].strip() or None, None
+    return None, None
+
+
+def _read_system_font() -> tuple[str | None, float | None]:
     """Desktop font family and point size, Cinnamon schema first."""
     fallback = (None, None)
     for schema in _FONT_SCHEMAS:
@@ -657,7 +768,25 @@ def system_font() -> tuple[str | None, float | None]:
             return family, size
         if family and fallback[0] is None:
             fallback = (family, None)
+    if fallback[0] is None:
+        kde_family, kde_size = _kde_system_font()
+        if kde_size is not None or kde_family:
+            return kde_family, kde_size
     return fallback
+
+
+def system_font() -> tuple[str | None, float | None]:
+    """System font, with the last known value as failure fallback."""
+    family, size = _read_system_font()
+    if size is not None:
+        return family, size
+    cached = _read_font_cache()
+    cached_size = cached.get("size")
+    if isinstance(cached_size, (int, float)) \
+            and 6.0 <= float(cached_size) <= 32.0:
+        return (family or cached.get("family") or None,
+                float(cached_size))
+    return family, size
 
 
 def system_font_point_size() -> float | None:
@@ -690,12 +819,13 @@ def font_size_pt(app, font_scale_percent: int = 0) -> float:
 
 def apply_system_font(app: QApplication,
                       font_scale_percent: int = 0) -> QFont:
-    """Apply the system font family/size/scale (item 67).
+    """Apply the system font family/size/scale (items 67, 73).
 
     ``font_scale_percent`` 0 follows the system exactly; 80-150
     scales relative to the system size. Applied app-wide, so every
     view and dialog follows; the stylesheet title sizes are rebuilt
-    from the same base size in ``build_stylesheet``.
+    from the same base size in ``build_stylesheet``. The log line
+    records what was read, so a wrong size is diagnosable.
     """
     font = QFont(app.font())
     family, _size = system_font()
@@ -2879,8 +3009,11 @@ def bundled_rclone_version() -> str:
             text = candidate.read_text(encoding="utf-8").strip()
         except OSError:
             continue
-        if text:
-            return text.splitlines()[0].strip()
+        # Item 72: only the rclone version belongs in About, never
+        # the whole VERSION.txt line with its stale release note.
+        match = re.search(r"rclone\s+(v[0-9][0-9A-Za-z.\-]*)", text)
+        if match:
+            return match.group(1)
     return "v1.76.1"
 
 
@@ -4572,6 +4705,11 @@ class MainWindow(QMainWindow):
         self._startup_timer.timeout.connect(self._startup_auto)
         self._startup_timer.start(1500)
 
+    def resizeEvent(self, event):  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        # Deferred: relayout during resize/layout can crash Qt.
+        QTimer.singleShot(0, self._relayout_action_bars)
+
     def apply_font_size(self):
         """Font size (item 67): system or Settings percentage.
 
@@ -4584,7 +4722,11 @@ class MainWindow(QMainWindow):
             return
         apply_system_font(
             app, getattr(self.settings, "font_scale_percent", 0))
+        self._applied_font_key = (
+            system_text_scale(), system_font(),
+            getattr(self.settings, "font_scale_percent", 0))
         self.apply_theme()
+        self._relayout_action_bars()
         for widget in app.allWidgets():
             try:
                 widget.updateGeometry()
@@ -4668,15 +4810,50 @@ class MainWindow(QMainWindow):
         grid.setContentsMargins(12, 10, 12, 10)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(8)
-        columns = 4
-        for index, btn in enumerate(buttons):
+        for btn in buttons:
             btn.setSizePolicy(QSizePolicy.Policy.Expanding,
                               QSizePolicy.Policy.Fixed)
             btn.setMinimumWidth(0)
-            grid.addWidget(btn, index // columns, index % columns)
-        for column in range(columns):
-            grid.setColumnStretch(column, 1)
+        if not hasattr(self, "_action_bars"):
+            self._action_bars = []
+        self._action_bars.append((frame, grid, list(buttons)))
+        self._relayout_action_bar(frame, grid, buttons)
         return frame
+
+    def _relayout_action_bar(self, frame, grid, buttons):
+        """Columns follow the widest label and the available width,
+        so a long label never clips in a narrow window or at a
+        large font scale (it wraps to fewer columns instead)."""
+        widest = max((btn.sizeHint().width() for btn in buttons),
+                     default=0)
+        available = frame.width() or self.width() or 900
+        # Sidebar + margins take roughly 300 px of the window.
+        content = max(320, available - 24)
+        columns = 4
+        while columns > 1 and widest and \
+                content // columns < widest + 8:
+            columns -= 1
+        if getattr(frame, "_zssync_columns", None) == columns:
+            return
+        frame._zssync_columns = columns
+        for btn in buttons:
+            grid.removeWidget(btn)
+        for index, btn in enumerate(buttons):
+            grid.addWidget(btn, index // columns, index % columns)
+        for column in range(4):
+            grid.setColumnStretch(column, 1 if column < columns else 0)
+
+    def _relayout_action_bars(self):
+        alive = []
+        for frame, grid, buttons in getattr(self, "_action_bars", []):
+            try:
+                if frame.window() is not self:
+                    continue
+                self._relayout_action_bar(frame, grid, buttons)
+                alive.append((frame, grid, buttons))
+            except RuntimeError:
+                continue  # bar already destroyed with its page
+        self._action_bars = alive
 
     @staticmethod
     def _size_button_column(holder, scroll, buttons):
@@ -5769,12 +5946,16 @@ class MainWindow(QMainWindow):
 
         def done(errors):
             if errors:
+                # Item 70: a busy mount is not a generic failure.
+                # Say what to close and offer an immediate retry;
+                # the current version keeps working either way.
                 log.warning("update install: unmount failed: %s",
                             errors)
                 self._refresh_summary()
-                QMessageBox.warning(
-                    modal_parent(self), t(self.lang, "err_title"),
-                    t(self.lang, "update_install_failed"))
+                if ask_yes_no(
+                        modal_parent(self), t(self.lang, "err_title"),
+                        t(self.lang, "update_unmount_busy")):
+                    self._install_downloaded_update(package_path)
                 return
             log_path = None
             try:
@@ -7943,6 +8124,18 @@ class MainWindow(QMainWindow):
         if getattr(self, "_sleeping", False):
             return  # no FUSE/network work while preparing/asleep
         release_unused_memory()
+        # Item 73: if the system font/scale read at startup was a
+        # fallback (early autostart) or the user changed it since,
+        # re-apply instead of staying small until the next restart.
+        try:
+            font_key = (system_text_scale(), system_font(),
+                        getattr(self.settings,
+                                "font_scale_percent", 0))
+            if font_key != getattr(self, "_applied_font_key", None):
+                log.info("font: system font changed, re-applying")
+                self.apply_font_size()
+        except Exception:
+            log.exception("font re-check failed")
         now_wall, now_mono = time.time(), time.monotonic()
         woke = force or detect_time_jump(
             self._last_wall, self._last_mono, now_wall, now_mono)
@@ -8168,7 +8361,15 @@ def startup_best_effort(paths, settings, account_manager) -> None:
                 sync_mod.install_app_icons(paths, assets)
             except Exception:
                 log.exception("app icon install failed")
-        if hasattr(sync_mod, "install_nemo_actions"):
+        if hasattr(sync_mod, "install_file_manager_integrations"):
+            # Item 71: Nemo + Nautilus + Dolphin right-click actions.
+            try:
+                sync_mod.install_file_manager_integrations(
+                    paths, nemo_exec_path(),
+                    core.resolve_language(settings.language))
+            except Exception:
+                log.exception("file manager integration failed")
+        elif hasattr(sync_mod, "install_nemo_actions"):
             try:
                 sync_mod.install_nemo_actions(paths, nemo_exec_path())
             except Exception:

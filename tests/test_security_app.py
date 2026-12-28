@@ -569,8 +569,8 @@ class TestLicence24(unittest.TestCase):
         self.assertIn("Riverbank Computing", BUILD_SRC)
         self.assertIn("remove|deconfigure|upgrade", BUILD_SRC)
         self.assertNotIn("restart it after the upgrade", BUILD_SRC)
-        self.assertIn('VERSION="1.2.5"', BUILD_SRC)
-        self.assertIn('VERSION="1.2.5"', INSTALL_SRC)
+        self.assertIn('VERSION="1.3.0"', BUILD_SRC)
+        self.assertIn('VERSION="1.3.0"', INSTALL_SRC)
 
 
 class TestPrermUpgrade45(unittest.TestCase):
@@ -634,9 +634,19 @@ class TestUi059(unittest.TestCase):
                 home=home, config_dir=home / ".config" / "zssync",
                 data_dir=home / ".local" / "share" / "zssync",
                 cache_dir=home / ".cache" / "zssync")
-            window = SimpleNamespace(
-                lang="hu", paths=paths,
-                show_error=lambda *a: None)
+            from PyQt6.QtWidgets import QWidget
+
+            class Window(QWidget):
+                lang = "hu"
+
+                def __init__(self):
+                    super().__init__()
+                    self.paths = paths
+
+                def show_error(self, *a):
+                    return None
+
+            window = Window()
             acc = SimpleNamespace(id="drive-1", provider="drive",
                                   label="Drive")
             dialog = app_mod.CryptDialog(window, [acc])

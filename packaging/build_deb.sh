@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# ZsSync .deb builder 1.2.5 / ZsSync .deb építő 1.2.5
+# ZsSync .deb builder 1.3.0 / ZsSync .deb építő 1.3.0
 #
-# Builds packaging/zssync_1.2.5_amd64.deb with dpkg-deb. No network, no
+# Builds packaging/zssync_1.3.0_amd64.deb with dpkg-deb. No network, no
 # system update, no sudo. The package itself never runs a system update
 # either: postinst/postrm only refresh the desktop/icon caches, best
 # effort. prerm refuses removal AND upgrade while ZsSync is running
@@ -15,7 +15,7 @@
 # byte-identical .deb. The maintainer field is neutral (no personal
 # e-mail address anywhere in the package; the build checks this).
 #
-# dpkg-deb csomagot épít: packaging/zssync_1.2.5_amd64.deb. Hálózat,
+# dpkg-deb csomagot épít: packaging/zssync_1.3.0_amd64.deb. Hálózat,
 # rendszerfrissítés és sudo nélkül. A csomag sem futtat rendszerfrissítést:
 # a postinst/postrm csak az asztali/ikon gyorsítótárat frissíti, best
 # effort. A prerm megtagadja az eltávolítást, amíg a ZsSync fut vagy
@@ -29,7 +29,7 @@
 # e-mail cím sehol nincs a csomagban; az építés ezt ellenőrzi).
 set -eu
 
-VERSION="1.2.5"
+VERSION="1.3.0"
 # Bundled rclone (0.5.3): pinned, checksum-verified, linux/amd64 --
 # hence Architecture: amd64, not all. The system rclone is never
 # used (Mint's v1.60.1 silently broke sign-in; tested with v1.76.1).
@@ -109,6 +109,7 @@ mkdir -p \
     "$STAGE/usr/share/icons/hicolor/scalable/apps" \
     "$STAGE/usr/share/icons/hicolor/scalable/emblems" \
     "$STAGE/usr/share/nemo/actions" \
+    "$STAGE/usr/share/kio/servicemenus" \
     "$STAGE/usr/share/doc/zssync"
 
 # --- program files -----------------------------------------------------------------
@@ -166,8 +167,8 @@ cat > "$STAGE/usr/share/applications/zssync.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=ZsSync
-Comment=Cloud sync for Linux: Google Drive, OneDrive, MEGA and Box, files on demand
-Comment[hu]=Felhőszinkron Linuxra: Google Drive, OneDrive, MEGA és Box, fájlok csak megnyitásra
+Comment=Cloud sync for the major Linux distributions: Google Drive, OneDrive, MEGA, Box and NAS, files on demand
+Comment[hu]=Felhőszinkron a nagy Linux disztribúciókra: Google Drive, OneDrive, MEGA, Box és NAS, fájlok csak megnyitásra
 Exec=zssync
 Icon=zssync
 Terminal=false
@@ -222,6 +223,48 @@ make_nemo_action unshare \
     "Revoke public sharing; the previously shared link stops working" \
     "A nyilvános megosztás visszavonása; a korábban kiosztott link ezután nem működik"
 
+# --- Dolphin (KDE) service menu (same texts, executable for Plasma 6) -------------
+cat > "$STAGE/usr/share/kio/servicemenus/zssync.desktop" <<'EOF'
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;inode/directory;
+Actions=pin;free;sync;share;unshare;
+X-KDE-Submenu=ZsSync
+X-KDE-Submenu[hu]=ZsSync
+Icon=zssync
+
+[Desktop Action pin]
+Name=Always keep on this device (ZsSync)
+Name[hu]=Mindig elérhető legyen (ZsSync)
+Icon=zssync
+Exec=zssync --action pin %F
+
+[Desktop Action free]
+Name=Free up space (ZsSync)
+Name[hu]=Hely felszabadítása (ZsSync)
+Icon=zssync
+Exec=zssync --action free %F
+
+[Desktop Action sync]
+Name=Sync now (ZsSync)
+Name[hu]=Szinkronizálás most (ZsSync)
+Icon=zssync
+Exec=zssync --action sync %F
+
+[Desktop Action share]
+Name=Copy share link (ZsSync)
+Name[hu]=Megosztási link másolása (ZsSync)
+Icon=zssync
+Exec=zssync --action share %F
+
+[Desktop Action unshare]
+Name=Revoke sharing (ZsSync)
+Name[hu]=Megosztás visszavonása (ZsSync)
+Icon=zssync
+Exec=zssync --action unshare %F
+EOF
+chmod 0755 "$STAGE/usr/share/kio/servicemenus/zssync.desktop"
+
 # --- documentation ---------------------------------------------------------------------
 install -m 0644 "$SRC_DIR/LICENSE" "$STAGE/usr/share/doc/zssync/LICENSE"
 install -m 0644 "$SRC_DIR/README.md" "$STAGE/usr/share/doc/zssync/README.md"
@@ -269,23 +312,15 @@ CHANGELOG_DATE="$(LC_ALL=C date -R -d "@$EPOCH" 2>/dev/null || LC_ALL=C date -R)
 cat > "$BUILD_ROOT/changelog" <<EOF
 zssync ($VERSION) unstable; urgency=medium
 
-  * 1.2.5 (item 69): exit crash fixed (SIGABRT, Qt fatal in
-    QWidget::~QWidget/deleteChildren, live report 2026-12-25): the
-    tray context menu is parented to the main window and kept
-    (setContextMenu does not take ownership, the parentless local
-    menu was freed leaving a dangling pointer), and main()
-    destroys all widgets while the QApplication still exists
-    instead of leaving the order to frame teardown. Also includes
-    the 1.2.4 system-requirements clarification (item 68).
-  * 1.2.5 (69. tétel): kilépéskori összeomlás javítva (SIGABRT, Qt
-    fatal a QWidget::~QWidget/deleteChildren részben, éles
-    jelentés 2026-12-25): a tálca helyi menüje a főablak gyermeke
-    és megmarad (a setContextMenu nem veszi át a tulajdonjogot, a
-    szülő nélküli helyi menü felszabadult, lógó mutatót hagyva), a
-    main() pedig minden widgetet a QApplication fennállása alatt
-    semmisít meg, nem a keretfelszabadítás sorrendjére bízva.
-    Tartalmazza az 1.2.4 rendszerkövetelmény-pontosítást is
-    (68. tétel).
+  * File-manager integration in Nemo, Nautilus (GNOME) and
+    Dolphin (KDE); update install handles a busy mount with
+    retries and a clear message; shorter About; font size
+    follows the system reliably after restart and update.
+  * Fájlkezelő-integráció Nemóban, Nautilusban (GNOME) és
+    Dolphinban (KDE); a frissítéstelepítés foglalt csatolásnál
+    újrapróbálkozik és érthető üzenetet ad; rövidebb Névjegy;
+    a betűméret újraindítás és frissítés után is követi a
+    rendszert.
   * 1.2.4 (item 68): system requirements clarified after an external
     Linux Mint 21.3 report (no python3-pyqt6 there): Linux Mint 22 or
     newer (Ubuntu 24.04-based or newer), amd64, stated in the README,
@@ -501,31 +536,36 @@ Priority: optional
 Architecture: amd64
 Installed-Size: $INSTALLED_SIZE
 Depends: python3 (>= 3.10), python3-pyqt6, fuse3, libglib2.0-bin
-Recommends: nemo, libnotify-bin, zenity, xclip
+Recommends: libnotify-bin, zenity, xclip
+Suggests: nemo, nautilus, dolphin, python3-nautilus
 Maintainer: ZsSync Contributors
-Description: ZsSync — cloud sync for Linux (Google Drive, OneDrive, MEGA, Box)
- ZsSync brings the official-client experience to Linux: cloud folders in
- the file manager sidebar, files on demand (a file downloads only when
- opened), status emblems, pinning for offline use, local folders synced
- both ways with conflict copies and backups, sharing links, storage
- indicator, activity log and an optional encrypted folder. Hungarian and
- English interface. Nothing downloads on its own and no telemetry is sent.
- Requires Linux Mint 22 or newer (Ubuntu 24.04-based or newer), amd64;
- older Mint releases have no python3-pyqt6 package.
+Description: ZsSync — cloud sync for the major Linux distributions
+ ZsSync brings the official-client experience to the major Linux
+ distributions (Ubuntu and Ubuntu-based systems such as Linux Mint and
+ Kubuntu, Debian-based systems): Google Drive, OneDrive, MEGA, Box and
+ your own NAS in the file manager (Nemo, Nautilus, Dolphin), files on
+ demand (a file downloads only when opened), status emblems, pinning
+ for offline use, local folders synced both ways with conflict copies
+ and backups, sharing links, storage indicator, activity log and an
+ optional encrypted folder. Hungarian and English interface. Nothing
+ downloads on its own and no telemetry is sent.
+ Requires an Ubuntu 24.04-based or newer system with python3-pyqt6,
+ amd64; older systems such as Linux Mint 21.3 do not have that package.
  The rclone engine is bundled (pinned, checksum-verified, amd64);
  the system rclone is never used.
  .
- Magyarul: felhőszinkron Linuxra (Google Drive, OneDrive, MEGA, Box),
- fájlok csak megnyitásra töltődnek le, magyar/angol felülettel.
- Linux Mint 22 vagy újabb rendszer kell hozzá (Ubuntu 24.04 alapú vagy
- újabb), amd64 gépen; régebbi Minten nincs python3-pyqt6 csomag.
+ Magyarul: felhőszinkron a nagy Linux disztribúciókra (Google Drive,
+ OneDrive, MEGA, Box, saját NAS), fájlok csak megnyitásra töltődnek le,
+ magyar/angol felülettel. Ubuntu 24.04 alapú vagy újabb rendszer kell
+ hozzá python3-pyqt6 csomaggal, amd64 gépen; régebbi rendszeren, például
+ Linux Mint 21.3-on, ez a csomag nincs meg.
 EOF
 chmod 0644 "$STAGE/DEBIAN/control"
 
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 # Best-effort cache refresh only. Never runs a system update, never
-# touches user data. Per-user autostart and Nemo actions are set up by
+# touches user data. Per-user autostart and file-manager actions are set up by
 # ZsSync itself on first start, in the user's own home.
 set -e
 if command -v update-desktop-database >/dev/null 2>&1; then

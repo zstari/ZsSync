@@ -180,6 +180,8 @@ class TestFilesTabUi(unittest.TestCase):
                 mount_point=str(mount))
 
             class Mgr:
+                paths = None
+
                 def accounts(self):
                     return [account]
 
@@ -189,6 +191,7 @@ class TestFilesTabUi(unittest.TestCase):
                 def about(self, _acc):
                     return None
 
+            Mgr.paths = paths
             window = app_mod.MainWindow(
                 paths, core.Settings(language="hu", wizard_done=True),
                 account_manager=Mgr(),
@@ -205,8 +208,8 @@ class TestFilesTabUi(unittest.TestCase):
                 self.assertIsInstance(window.files_tree, QTreeWidget)
                 headers = [window.files_tree.headerItem().text(i)
                            for i in range(4)]
-                self.assertEqual(headers, ["Név", "Méret", "Módosítva",
-                                           "Állapot"])
+                self.assertEqual(headers, ["Név", "Állapot", "Méret",
+                                           "Módosítva"])
                 names = [window.files_tree.topLevelItem(i).text(0)
                          for i in range(
                              window.files_tree.topLevelItemCount())]
@@ -227,7 +230,16 @@ class TestFilesTabUi(unittest.TestCase):
                 self.assertIn("nincs szinkronmappa",
                               window.files_status_label.text())
             finally:
+                # Let startup workers finish before interpreter exit,
+                # otherwise Qt aborts with a running QThread.
+                import time
+                for _ in range(100):
+                    self.app.processEvents()
+                    time.sleep(0.02)
+                window._quitting = True
                 window.close()
+                window.deleteLater()
+                self.app.processEvents()
 
 
 if __name__ == "__main__":

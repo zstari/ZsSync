@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync sync features: pinning, emblems, Nemo actions, sync folders.
+"""ZsSync sync features: pinning, emblems, file-manager actions, sync folders.
 
 - Pinning ("always keep on this device") copies the file/folder with
   rclone into a private pinned store (data_dir/pinned/<account>/...).
@@ -1102,6 +1102,319 @@ def remove_nemo_actions(paths: Paths) -> int:
             except OSError:
                 pass
     return removed
+
+
+# ---------------------------------------------------------------------------
+# Nautilus (GNOME Files) and Dolphin (KDE) integration (item 71).
+# Same five actions as Nemo, same CLI entry point, two languages.
+# Emblems need no extra work in Nautilus: it reads the same GVFS
+# metadata::emblems Nemo does. Dolphin does not read GVFS metadata and
+# its overlay icons need a compiled KDE plugin, so there the sidebar
+# place carries the provider icon and the service menu carries the
+# actions; no emblem is faked.
+# ---------------------------------------------------------------------------
+
+_FILE_MANAGER_ACTIONS = _NEMO_ACTIONS
+
+
+def _action_label(lang: str, action: str) -> str:
+    return core.tr(lang, f"nemo_action_{action}")
+
+
+def _nautilus_extension_text(exec_path: str) -> str:
+    """Nautilus Python extension source (MenuProvider, API 3 and 4).
+
+    Loaded only when python3-nautilus is installed; without it the
+    file is inert and the Nautilus scripts below still work. Menu
+    items appear only inside a ZsSync mount (mount points are read
+    from the account list, names only, no secrets), and activation
+    runs the same ``--action`` CLI as the Nemo actions, no shell.
+    """
+    labels = {action: {"en": _action_label("en", action),
+                       "hu": _action_label("hu", action)}
+              for action in _FILE_MANAGER_ACTIONS}
+    template = '''# ZsSync actions for Nautilus (GNOME Files).
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import gi
+try:
+    gi.require_version('Nautilus', '4.0')
+except ValueError:
+    gi.require_version('Nautilus', '3.0')
+from gi.repository import GObject, Nautilus
+
+_EXEC = __EXEC__
+_LABELS = __LABELS__
+_ACTIONS = ('pin', 'free', 'sync', 'share', 'unshare')
+
+
+def _lang():
+    for key in ('LANGUAGE', 'LC_ALL', 'LANG'):
+        if os.environ.get(key, '').lower().startswith('hu'):
+            return 'hu'
+    return 'en'
+
+
+def _mount_points():
+    config = Path(os.environ.get('XDG_CONFIG_HOME')
+                  or Path.home() / '.config')
+    try:
+        data = json.loads(
+            (config / 'zssync' / 'accounts.json')
+            .read_text(encoding='utf-8'))
+    except Exception:
+        return None  # unknown: show items, the CLI validates
+    points = []
+    for entry in data if isinstance(data, list) else []:
+        if isinstance(entry, dict) and entry.get('mount_point'):
+            points.append(str(entry['mount_point']))
+    return points
+
+
+def _inside_mount(paths):
+    points = _mount_points()
+    if points is None:
+        return True
+    for path in paths:
+        for point in points:
+            if path == point or path.startswith(point + '/'):
+                return True
+    return False
+
+
+class ZsSyncMenuProvider(GObject.GObject, Nautilus.MenuProvider):
+    def _activate(self, _menu, action, paths):
+        subprocess.Popen([_EXEC, '--action', action] + paths,
+                         start_new_session=True)
+
+    def _items(self, paths):
+        if not paths or not _inside_mount(paths):
+            return []
+        lang = _lang()
+        items = []
+        for action in _ACTIONS:
+            label = _LABELS[action][lang]
+            try:
+                item = Nautilus.MenuItem(
+                    name='ZsSync::' + action, label=label,
+                    tip=label, icon='zssync')
+            except TypeError:
+                item = Nautilus.MenuItem(
+                    'ZsSync::' + action, label, label, 'zssync')
+            item.connect('activate', self._activate,
+                         action, list(paths))
+            items.append(item)
+        return items
+
+    def get_file_items(self, *args):
+        files = args[-1] if args else []
+        paths = []
+        for info in files or []:
+            location = info.get_location()
+            path = location.get_path() if location else None
+            if path:
+                paths.append(path)
+        return self._items(paths)
+
+    def get_background_items(self, *args):
+        info = args[-1] if args else None
+        location = info.get_location() if info else None
+        path = location.get_path() if location else None
+        return self._items([path] if path else [])
+'''
+    return (template.replace("__EXEC__", repr(str(exec_path)))
+            .replace("__LABELS__", repr(labels)))
+
+
+def _shell_quote(text: str) -> str:
+    return "'" + str(text).replace("'", "'\\''") + "'"
+
+
+def install_nautilus_integration(paths: Paths, exec_path: str,
+                                 lang: str = "en") -> list[Path]:
+    """Nautilus extension + scripts (item 71), user level, idempotent.
+
+    The extension gives top-level right-click items when
+    python3-nautilus is present. The scripts (Scripts > ZsSync)
+    work without it, so the actions exist either way. Script names
+    are the menu labels in the chosen language; stale names in the
+    other language are removed. Symlinked destinations are refused.
+    """
+    installed = []
+    if not paths.nautilus_python_dir.is_symlink():
+        try:
+            paths.nautilus_python_dir.mkdir(parents=True,
+                                            exist_ok=True)
+            dest = paths.nautilus_python_dir / "zssync_nautilus.py"
+            core._atomic_write(
+                dest, _nautilus_extension_text(str(exec_path)), 0o644)
+            installed.append(dest)
+        except OSError:
+            logger.exception("nautilus extension install failed")
+    scripts_dir = paths.nautilus_scripts_dir / "ZsSync"
+    if scripts_dir.is_symlink() or paths.nautilus_scripts_dir.is_symlink():
+        logger.warning("nautilus scripts dir is a symlink, "
+                       "not installing: %s", scripts_dir)
+        return installed
+    try:
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.exception("nautilus scripts dir create failed")
+        return installed
+    wanted = {}
+    for action in _FILE_MANAGER_ACTIONS:
+        label = _action_label(lang, action)
+        label = label.replace(" (ZsSync)", "").strip()
+        wanted[label] = action
+    # Remove our stale script names (either language), nothing else.
+    known = set()
+    for known_lang in ("hu", "en"):
+        for action in _FILE_MANAGER_ACTIONS:
+            known.add(_action_label(known_lang, action)
+                      .replace(" (ZsSync)", "").strip())
+    for name in known - set(wanted):
+        try:
+            (scripts_dir / name).unlink()
+        except OSError:
+            pass
+    for label, action in wanted.items():
+        dest = scripts_dir / label
+        try:
+            core._atomic_write(
+                dest,
+                "#!/bin/sh\n"
+                f"exec {_shell_quote(exec_path)} --action {action} "
+                '"$@"\n',
+                0o755)
+            installed.append(dest)
+        except OSError:
+            logger.exception("nautilus script install failed: %s",
+                             dest)
+    return installed
+
+
+def remove_nautilus_integration(paths: Paths) -> int:
+    """Remove only ZsSync's Nautilus extension and scripts."""
+    removed = 0
+    dest = paths.nautilus_python_dir / "zssync_nautilus.py"
+    try:
+        dest.unlink()
+        removed += 1
+    except OSError:
+        pass
+    scripts_dir = paths.nautilus_scripts_dir / "ZsSync"
+    if scripts_dir.is_dir() and not scripts_dir.is_symlink():
+        for known_lang in ("hu", "en"):
+            for action in _FILE_MANAGER_ACTIONS:
+                name = (_action_label(known_lang, action)
+                        .replace(" (ZsSync)", "").strip())
+                try:
+                    (scripts_dir / name).unlink()
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
+def _dolphin_servicemenu_text(exec_path: str) -> str:
+    exe = (core._desktop_quote(exec_path) if " " in exec_path
+           else exec_path)
+    lines = [
+        "[Desktop Entry]",
+        "Type=Service",
+        "MimeType=all/allfiles;inode/directory;",
+        "Actions=" + ";".join(_FILE_MANAGER_ACTIONS) + ";",
+        "X-KDE-Submenu=ZsSync",
+        "X-KDE-Submenu[hu]=ZsSync",
+        "Icon=zssync",
+        "",
+    ]
+    for action in _FILE_MANAGER_ACTIONS:
+        lines += [
+            f"[Desktop Action {action}]",
+            f"Name={_action_label('en', action)}",
+            f"Name[hu]={_action_label('hu', action)}",
+            "Icon=zssync",
+            f"Exec={exe} --action {action} %F",
+            "",
+        ]
+    return "\n".join(lines)
+
+
+SYSTEM_DOLPHIN_SERVICEMENU = Path(
+    "/usr/share/kio/servicemenus/zssync.desktop")
+
+
+def install_dolphin_actions(paths: Paths, exec_path: str,
+                            system_file=None) -> list[Path]:
+    """Dolphin service menu (item 71), Plasma 6 and Plasma 5 dirs.
+
+    The .desktop file must be executable or Plasma 6 ignores it.
+    When the .deb already provides the system service menu, user
+    copies are removed instead of duplicating the submenu.
+    """
+    system = Path(system_file) if system_file is not None \
+        else SYSTEM_DOLPHIN_SERVICEMENU
+    if system.is_file():
+        removed = remove_dolphin_actions(paths)
+        if removed:
+            logger.info("removed %d duplicate user Dolphin menus "
+                        "(system menu present)", removed)
+        return []
+    installed = []
+    for directory in (paths.dolphin_servicemenus_dir,
+                      paths.dolphin_servicemenus_legacy_dir):
+        if directory.is_symlink():
+            logger.warning("dolphin servicemenus dir is a symlink, "
+                           "not installing: %s", directory)
+            continue
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            dest = directory / "zssync.desktop"
+            core._atomic_write(
+                dest, _dolphin_servicemenu_text(str(exec_path)),
+                0o755)
+            installed.append(dest)
+        except OSError:
+            logger.exception("dolphin service menu install failed")
+    return installed
+
+
+def remove_dolphin_actions(paths: Paths) -> int:
+    """Remove only ZsSync's Dolphin service-menu files."""
+    removed = 0
+    for directory in (paths.dolphin_servicemenus_dir,
+                      paths.dolphin_servicemenus_legacy_dir):
+        if directory.is_dir() and not directory.is_symlink():
+            try:
+                (directory / "zssync.desktop").unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def install_file_manager_integrations(paths: Paths, exec_path: str,
+                                      lang: str = "en") -> list[Path]:
+    """Nemo + Nautilus + Dolphin right-click actions (item 71).
+
+    Each manager is independent: one failure never blocks the
+    others, and the Nemo route is unchanged.
+    """
+    installed = []
+    for installer in (
+            lambda: install_nemo_actions(paths, exec_path),
+            lambda: install_nautilus_integration(paths, exec_path,
+                                                 lang),
+            lambda: install_dolphin_actions(paths, exec_path)):
+        try:
+            installed += installer()
+        except Exception:
+            logger.exception("file manager integration failed")
+    return installed
 
 
 @dataclass

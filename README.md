@@ -1,6 +1,7 @@
 # ZsSync
 
-Cloud sync for Linux, built to feel like the official Google Drive /
+Cloud sync for the major Linux distributions, built to feel like the
+official Google Drive /
 OneDrive clients: your cloud folders appear in the file manager
 sidebar, files download only when you open them, and everything is
 available in Hungarian and English.
@@ -15,14 +16,25 @@ at once, each with its own sidebar entry.
 [Legal](LEGAL.md) · [Third-party notices](NOTICE.md) ·
 [Contributing](CONTRIBUTING.md) · [Magyarul](README.hu.md)
 
+![ZsSync accounts view](docs/screenshots/zssync-accounts.png)
+
+*Accounts view (Hungarian interface shown; English is also available).*
+
+<img src="docs/screenshots/zssync-settings.png" alt="ZsSync settings" width="560">
+
+*Settings: language, theme and font size.*
+
 ## Features
 
 - **Files on demand.** The cloud folder lists everything, but a file
   is downloaded only when you open it or pin it. Browsing and photo
   previews never download whole files: thumbnails come from the
   provider's small preview image where available.
-- **Status emblems in Nemo:** green tick (on this computer), blue
-  cloud (cloud only), sync arrows, error/conflict and shared marks.
+- **File-manager integration** in Nemo, Nautilus (GNOME) and
+  Dolphin (KDE): sidebar entry and right-click actions in all
+  three, status emblems in Nemo and Nautilus (green tick = on
+  this computer, blue cloud = cloud only, sync arrows,
+  error/conflict and shared marks).
 - **Pinning.** Right-click a file or folder → *Always keep on this
   device* for an offline copy; *Free up space* removes the local
   copy again. The file stays in the cloud either way.
@@ -50,12 +62,14 @@ at once, each with its own sidebar entry.
 
 ## System requirements
 
-ZsSync needs **Linux Mint 22 or newer** (or another Ubuntu
-24.04-based or newer system), 64-bit Intel/AMD (amd64). Older Mint
-releases — for example Linux Mint 21.3 — do not have the
-`python3-pyqt6` package in their repositories, so ZsSync cannot be
+ZsSync works on the **major Linux distributions** with a .deb
+package: Ubuntu and Ubuntu-based systems (for example Linux Mint
+22 or newer, Kubuntu) and Debian-based systems, 64-bit Intel/AMD
+(amd64). It needs an Ubuntu 24.04-based or newer system where the
+`python3-pyqt6` package is available. Older systems — for example
+Linux Mint 21.3 — do not have that package, so ZsSync cannot be
 installed there; the .deb install stops with an unmet-dependency
-error. Upgrade to Mint 22 or newer first.
+error. Upgrade the system first in that case.
 
 ## Install
 
@@ -64,12 +78,13 @@ Download the latest `.deb` from the
 double-click it in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.2.5_amd64.deb
+sudo apt install ./zssync_1.3.0_amd64.deb
 ```
 
 Dependencies are installed by the package manager; installing never
-triggers a system update. Autostart and the Nemo right-click actions
-are set up by ZsSync itself on first start, in your own home folder.
+triggers a system update. Autostart and the file-manager right-click
+actions (Nemo, Nautilus, Dolphin) are set up by ZsSync itself on
+first start, in your own home folder.
 
 Alternative, without sudo: unpack the source archive and run
 `./install.sh`. It checks dependencies first, shows exactly what it

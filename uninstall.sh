@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ZsSync uninstaller 1.2.5 / ZsSync eltávolító 1.2.4
+# ZsSync uninstaller 1.3.0 / ZsSync eltávolító 1.3.0
 #
 # Unmounts every account, removes only ZsSync's own installed files
 # (program, launcher, desktop entry, autostart, icons, emblem icons,
@@ -98,6 +98,10 @@ DESKTOP_FILE="$DATA_HOME/applications/zssync.desktop"
 ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/zssync.svg"
 EMBLEMS_DIR="$DATA_HOME/icons/hicolor/scalable/emblems"
 NEMO_ACTIONS_DIR="$DATA_HOME/nemo/actions"
+NAUTILUS_EXT_FILE="$DATA_HOME/nautilus-python/extensions/zssync_nautilus.py"
+NAUTILUS_SCRIPTS_DIR="$DATA_HOME/nautilus/scripts/ZsSync"
+DOLPHIN_MENU_FILE="$DATA_HOME/kio/servicemenus/zssync.desktop"
+DOLPHIN_MENU_LEGACY_FILE="$DATA_HOME/kservices5/ServiceMenus/zssync.desktop"
 AUTOSTART_FILE="$CONFIG_HOME/autostart/zssync.desktop"
 BOOKMARKS="$CONFIG_HOME/gtk-3.0/bookmarks"
 CONFIG_DIR="$CONFIG_HOME/zssync"
@@ -426,6 +430,23 @@ remove_file "$AUTOSTART_FILE"
 for a in pin free sync share unshare; do
     remove_file "$NEMO_ACTIONS_DIR/zssync-$a.nemo_action"
 done
+# Nautilus (GNOME) and Dolphin (KDE) integration (1.3.0): only our
+# own extension, scripts (both languages) and service menus.
+remove_file "$NAUTILUS_EXT_FILE"
+for script_name in \
+    "Always keep on this device" "Free up space" "Sync now" \
+    "Copy share link" "Revoke sharing" \
+    "Mindig elérhető legyen" "Hely felszabadítása" \
+    "Szinkronizálás most" "Megosztási link másolása" \
+    "Megosztás visszavonása"; do
+    remove_file "$NAUTILUS_SCRIPTS_DIR/$script_name"
+done
+if ! chain_has_symlink "$NAUTILUS_SCRIPTS_DIR/x"; then
+    rmdir "$NAUTILUS_SCRIPTS_DIR" 2>/dev/null || true
+fi
+remove_file "$DOLPHIN_MENU_FILE"
+remove_file "$DOLPHIN_MENU_LEGACY_FILE"
+
 for e in ok cloud sync error shared; do
     remove_file "$EMBLEMS_DIR/emblem-zssync-$e.svg"
     remove_file "$EMBLEMS_DIR/zssync-$e.svg"

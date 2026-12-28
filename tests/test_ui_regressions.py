@@ -545,7 +545,8 @@ class UiFixesTest(unittest.TestCase):
     def test_crypt_nonempty_vault_confirmation_retry(self):
         self.manager.crypt_fail_first = "err_crypt_vault_not_empty"
         dialog = app_mod.CryptDialog(self.window, self.manager.accounts())
-        dialog.password.setText("long-enough-password")
+        dialog.password.setText("correct horse battery 42!")
+        dialog.password_confirm.setText("correct horse battery 42!")
         dialog.confirm.setChecked(True)
         with mock.patch.object(app_mod, "ask_yes_no", return_value=True):
             dialog._create()

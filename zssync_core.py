@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.2.5"
+__version__ = "1.3.0"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -548,11 +548,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_about": "Névjegy",
         "help_title": "ZsSync súgó",
         "about_title": "Névjegy — ZsSync",
-        "about_description": "Felhőszinkron Linuxra: Google Drive, OneDrive, MEGA és Box a fájlkezelőben, fájlok csak megnyitásra töltődnek le. Magyar/angol felület, telemetria nélkül.",
+        "about_description": "Felhőszinkron a nagy Linux disztribúciókra: Google Drive, OneDrive, MEGA, Box és saját NAS a fájlkezelőben (Nemo, Nautilus, Dolphin), fájlok csak megnyitásra töltődnek le. Magyar/angol felület, telemetria nélkül.",
         "about_version": "Verzió: {version}",
-        "about_rclone": "Becsomagolt rclone: {version} (a rendszer rclone-ját a ZsSync nem használja)",
-        "about_license": "Licenc: MIT (szabad szoftver, garancia nélkül). A becsomagolt rclone szintén MIT licencű.",
-        "help_body": "MI EZ?\nA ZsSync a felhőmappáidat (Google Drive, OneDrive, MEGA, Box) a fájlkezelőbe csatolja. A fájlok csak megnyitásra töltődnek le, listázásra nem — így gyors és kevés helyet foglal.\n\nFŐ FUNKCIÓK\n• Fiókok fül: fiók hozzáadása varázslóval, csatolás/leállítás, megosztás, kuka.\n• Fájlok fül: a csatolt mappa tartalma, utolsó és következő szinkron ideje, Szinkronizálás most gomb.\n• Szinkronmappák fül: helyi mappa kétirányú szinkronja előnézettel és jóváhagyással; ütközéskor másolat készül, semmi nem vész el csendben.\n• Tevékenység fül: mi töltődött le/fel, mi történt, ütközések kezelése.\n• Jobb klikk a fájlkezelőben: mindig elérhető legyen (kitűzés offline használatra), hely felszabadítása, szinkronizálás most, megosztási link, megosztás visszavonása.\n• Állapotjelzések: zöld pipa = a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizál, piros = hiba/ütközés.\n\nMEGOSZTÁS\nA megosztásnál fájlt választasz, majd jogosultságot: nyilvános megtekintés, nyilvános szerkesztés, korlátozott (csak meghívottak), vagy meghívás e-mail címmel megtekintésre/szerkesztésre. Amit a szolgáltató nem enged, azt a felület jelzi. Küldés előtt mindig megerősítést kér a program.\n\nTITKOSÍTOTT MAPPA\nA titkosított mappa tartalma feltöltés előtt titkosítódik: a szolgáltató csak titkosított fájlokat és neveket lát. A jelszót senki nem tudja visszaállítani — őrizd biztonságos helyen (jelszókezelőben vagy felírva, nem a felhőben).\n\nHELYREÁLLÍTÁS ÚJ GÉPEN\n1. Telepítsd a ZsSyncet az új gépen.\n2. Csatlakoztasd ugyanazt az alapfiókot (pl. Google Drive) a varázslóval.\n3. Fiókok fül → Titkosított mappa hozzáadása: ugyanaz a felhőmappa-név (alapból ZsSyncVault) és ugyanaz a jelszó (és második jelszó, ha volt).\n4. A program jelzi, hogy a mappa nem üres — helyreállításkor folytasd. Rossz jelszónál hibát kapsz, fiók nem jön létre.\nA beállításaid és tokenjeid nem kellenek a helyreállításhoz: csak az alapfiók bejelentkezése és a titkosítási jelszó.\n\nCSATOLÁS ÉS KÖNYVJELZŐ\nA csatolt mappa az oldalsávban egyszer szerepel (Eszközök alatt, leválasztás gombbal). Ez nem könyvjelző: a csatolás élő kapcsolat a felhővel, a leválasztás megszünteti, a fájlok a felhőben maradnak.\n\nRENDSZERKÖVETELMÉNY\nLinux Mint 22 vagy újabb (Ubuntu 24.04 alapú vagy újabb), 64 bites Intel/AMD (amd64) gép. Régebbi Minten (pl. 21.3) nincs python3-pyqt6 csomag, ezért a ZsSync ott nem telepíthető.\n\nBIZTONSÁG\nNincs telemetria, adat csak a csatlakoztatott szolgáltató felé megy. A telepítő soha nem indít rendszerfrissítést. Először tesztfiókkal/tesztmappával próbáld ki.",
+        "about_rclone": "rclone {version}",
+        "about_license": "Licenc: MIT. Készítő: Zsolt Tari.",
+        "help_body": "MI EZ?\nA ZsSync a felhőmappáidat (Google Drive, OneDrive, MEGA, Box) a fájlkezelőbe csatolja. A fájlok csak megnyitásra töltődnek le, listázásra nem — így gyors és kevés helyet foglal.\n\nFŐ FUNKCIÓK\n• Fiókok fül: fiók hozzáadása varázslóval, csatolás/leállítás, megosztás, kuka.\n• Fájlok fül: a csatolt mappa tartalma, utolsó és következő szinkron ideje, Szinkronizálás most gomb.\n• Szinkronmappák fül: helyi mappa kétirányú szinkronja előnézettel és jóváhagyással; ütközéskor másolat készül, semmi nem vész el csendben.\n• Tevékenység fül: mi töltődött le/fel, mi történt, ütközések kezelése.\n• Jobb klikk a fájlkezelőben: mindig elérhető legyen (kitűzés offline használatra), hely felszabadítása, szinkronizálás most, megosztási link, megosztás visszavonása.\n• Állapotjelzések Nemóban és Nautilusban: zöld pipa = a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizál, piros = hiba/ütközés. Dolphinban a jobbklikkes menü és az oldalsáv működik.\n\nMEGOSZTÁS\nA megosztásnál fájlt választasz, majd jogosultságot: nyilvános megtekintés, nyilvános szerkesztés, korlátozott (csak meghívottak), vagy meghívás e-mail címmel megtekintésre/szerkesztésre. Amit a szolgáltató nem enged, azt a felület jelzi. Küldés előtt mindig megerősítést kér a program.\n\nTITKOSÍTOTT MAPPA\nA titkosított mappa tartalma feltöltés előtt titkosítódik: a szolgáltató csak titkosított fájlokat és neveket lát. A jelszót senki nem tudja visszaállítani — őrizd biztonságos helyen (jelszókezelőben vagy felírva, nem a felhőben).\n\nHELYREÁLLÍTÁS ÚJ GÉPEN\n1. Telepítsd a ZsSyncet az új gépen.\n2. Csatlakoztasd ugyanazt az alapfiókot (pl. Google Drive) a varázslóval.\n3. Fiókok fül → Titkosított mappa hozzáadása: ugyanaz a felhőmappa-név (alapból ZsSyncVault) és ugyanaz a jelszó (és második jelszó, ha volt).\n4. A program jelzi, hogy a mappa nem üres — helyreállításkor folytasd. Rossz jelszónál hibát kapsz, fiók nem jön létre.\nA beállításaid és tokenjeid nem kellenek a helyreállításhoz: csak az alapfiók bejelentkezése és a titkosítási jelszó.\n\nCSATOLÁS ÉS KÖNYVJELZŐ\nA csatolt mappa az oldalsávban egyszer szerepel (Eszközök alatt, leválasztás gombbal). Ez nem könyvjelző: a csatolás élő kapcsolat a felhővel, a leválasztás megszünteti, a fájlok a felhőben maradnak.\n\nRENDSZERKÖVETELMÉNY\nA nagy Linux disztribúciók .deb csomaggal: Ubuntu 24.04 alapú vagy újabb rendszer (pl. Ubuntu, Linux Mint 22+, Kubuntu), 64 bites Intel/AMD (amd64) gép, elérhető python3-pyqt6 csomaggal. Régebbi rendszeren (pl. Linux Mint 21.3) ez nincs meg, ezért a ZsSync ott nem telepíthető.\n\nBIZTONSÁG\nNincs telemetria, adat csak a csatlakoztatott szolgáltató felé megy. A telepítő soha nem indít rendszerfrissítést. Először tesztfiókkal/tesztmappával próbáld ki.",
         "btn_pick_root": "Teljes gyökér",
         "btn_up_folder": "Feljebb",
         "err_trash_failed": "A kuka tartalmát nem sikerült lekérdezni. Ellenőrizd az internetkapcsolatot és a bejelentkezést, majd próbáld újra.",
@@ -1045,11 +1045,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "btn_about": "About",
         "help_title": "ZsSync help",
         "about_title": "About — ZsSync",
-        "about_description": "Cloud sync for Linux: Google Drive, OneDrive, MEGA and Box in the file manager, files download only when opened. Hungarian/English interface, no telemetry.",
+        "about_description": "Cloud sync for the major Linux distributions: Google Drive, OneDrive, MEGA, Box and your own NAS in the file manager (Nemo, Nautilus, Dolphin), files download only when opened. Hungarian/English interface, no telemetry.",
         "about_version": "Version: {version}",
-        "about_rclone": "Bundled rclone: {version} (ZsSync never uses the system rclone)",
-        "about_license": "Licence: MIT (free software, without warranty). The bundled rclone is MIT-licensed too.",
-        "help_body": "WHAT IS THIS?\nZsSync mounts your cloud folders (Google Drive, OneDrive, MEGA, Box) in the file manager. Files download only when opened, not when listed — fast, and uses little space.\n\nMAIN FEATURES\n• Accounts tab: add an account with the wizard, mount/unmount, sharing, trash.\n• Files tab: mounted folder contents, last and next sync times, Sync now button.\n• Sync folders tab: two-way sync of a local folder with preview and approval; conflicts become copies, nothing is silently lost.\n• Activity tab: what downloaded/uploaded, what happened, conflict handling.\n• Right-click in the file manager: always keep on this device (pin for offline use), free up space, sync now, share link, revoke sharing.\n• Status emblems: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error/conflict.\n\nSHARING\nPick a file, then a permission: public view, public edit, restricted (invited people only), or invite by e-mail address to view/edit. Whatever the provider does not allow is stated in the dialog. The program always asks for confirmation before sending.\n\nENCRYPTED FOLDER\nContents are encrypted before upload: the provider sees only encrypted files and names. Nobody can recover the password — keep it somewhere safe (password manager or written down, not in the cloud).\n\nRECOVERY ON A NEW COMPUTER\n1. Install ZsSync on the new computer.\n2. Connect the same base account (e.g. Google Drive) with the wizard.\n3. Accounts tab → Add encrypted folder: same cloud folder name (ZsSyncVault by default) and same password (and second password, if there was one).\n4. The program notes the folder is not empty — for recovery, continue. A wrong password gives an error and creates no account.\nYour settings and tokens are not needed for recovery: only the base account sign-in and the encryption password.\n\nMOUNT AND BOOKMARK\nThe mounted folder appears once in the sidebar (under Devices, with an eject button). It is not a bookmark: mounting is a live connection to the cloud; unmounting ends it and the files stay in the cloud.\n\nSYSTEM REQUIREMENTS\nLinux Mint 22 or newer (Ubuntu 24.04-based or newer), 64-bit Intel/AMD (amd64) computer. Older Mint (e.g. 21.3) has no python3-pyqt6 package, so ZsSync cannot be installed there.\n\nSAFETY\nNo telemetry; data goes only to the provider you connected. The installer never runs a system update. Try a test account / test folder first.",
+        "about_rclone": "rclone {version}",
+        "about_license": "Licence: MIT. Created by Zsolt Tari.",
+        "help_body": "WHAT IS THIS?\nZsSync mounts your cloud folders (Google Drive, OneDrive, MEGA, Box) in the file manager. Files download only when opened, not when listed — fast, and uses little space.\n\nMAIN FEATURES\n• Accounts tab: add an account with the wizard, mount/unmount, sharing, trash.\n• Files tab: mounted folder contents, last and next sync times, Sync now button.\n• Sync folders tab: two-way sync of a local folder with preview and approval; conflicts become copies, nothing is silently lost.\n• Activity tab: what downloaded/uploaded, what happened, conflict handling.\n• Right-click in the file manager: always keep on this device (pin for offline use), free up space, sync now, share link, revoke sharing.\n• Status emblems in Nemo and Nautilus: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error/conflict. In Dolphin the right-click menu and sidebar work.\n\nSHARING\nPick a file, then a permission: public view, public edit, restricted (invited people only), or invite by e-mail address to view/edit. Whatever the provider does not allow is stated in the dialog. The program always asks for confirmation before sending.\n\nENCRYPTED FOLDER\nContents are encrypted before upload: the provider sees only encrypted files and names. Nobody can recover the password — keep it somewhere safe (password manager or written down, not in the cloud).\n\nRECOVERY ON A NEW COMPUTER\n1. Install ZsSync on the new computer.\n2. Connect the same base account (e.g. Google Drive) with the wizard.\n3. Accounts tab → Add encrypted folder: same cloud folder name (ZsSyncVault by default) and same password (and second password, if there was one).\n4. The program notes the folder is not empty — for recovery, continue. A wrong password gives an error and creates no account.\nYour settings and tokens are not needed for recovery: only the base account sign-in and the encryption password.\n\nMOUNT AND BOOKMARK\nThe mounted folder appears once in the sidebar (under Devices, with an eject button). It is not a bookmark: mounting is a live connection to the cloud; unmounting ends it and the files stay in the cloud.\n\nSYSTEM REQUIREMENTS\nThe major Linux distributions with a .deb package: an Ubuntu 24.04-based or newer system (e.g. Ubuntu, Linux Mint 22+, Kubuntu), 64-bit Intel/AMD (amd64) computer, with the python3-pyqt6 package available. Older systems (e.g. Linux Mint 21.3) do not have it, so ZsSync cannot be installed there.\n\nSAFETY\nNo telemetry; data goes only to the provider you connected. The installer never runs a system update. Try a test account / test folder first.",
         "btn_pick_root": "Entire root",
         "btn_up_folder": "Up",
         "err_trash_failed": "The trash contents could not be loaded. Check your internet connection and sign-in, then try again.",
@@ -1567,6 +1567,31 @@ class Paths:
     @property
     def nemo_actions_dir(self) -> Path:
         return self.data_home / "nemo" / "actions"
+
+    @property
+    def nautilus_python_dir(self) -> Path:
+        """Nautilus (GNOME Files) Python extension directory."""
+        return self.data_home / "nautilus-python" / "extensions"
+
+    @property
+    def nautilus_scripts_dir(self) -> Path:
+        """Nautilus scripts directory (works without the extension)."""
+        return self.data_home / "nautilus" / "scripts"
+
+    @property
+    def dolphin_servicemenus_dir(self) -> Path:
+        """Dolphin (KDE) service-menu directory, Plasma 6 / KF6."""
+        return self.data_home / "kio" / "servicemenus"
+
+    @property
+    def dolphin_servicemenus_legacy_dir(self) -> Path:
+        """Dolphin service-menu directory, Plasma 5 / KF5."""
+        return self.data_home / "kservices5" / "ServiceMenus"
+
+    @property
+    def kde_places_file(self) -> Path:
+        """Dolphin sidebar places (user-places.xbel)."""
+        return self.data_home / "user-places.xbel"
 
     @property
     def emblems_dir(self) -> Path:
@@ -3937,6 +3962,116 @@ def remove_bookmark(bookmarks_file: Path, mount_point: Path) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Dolphin sidebar place (KDE user-places.xbel). Only our own bookmark
+# (identified by its href) is added/removed; every other place the user
+# made is preserved. The file is XML, so it is parsed and re-serialised
+# with ElementTree; a corrupt file is never overwritten.
+# ---------------------------------------------------------------------------
+
+def _kde_places_root(places_file: Path):
+    import xml.etree.ElementTree as ET
+    try:
+        text = Path(places_file).read_text(encoding="utf-8")
+    except OSError:
+        return ET.Element("xbel", {"version": "1.0"})
+    if not text.strip():
+        return ET.Element("xbel", {"version": "1.0"})
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    if root.tag != "xbel":
+        return None
+    return root
+
+
+def _write_kde_places(places_file: Path, root) -> None:
+    import xml.etree.ElementTree as ET
+    ET.indent(root, space=" ")
+    text = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            + ET.tostring(root, encoding="unicode") + "\n")
+    _atomic_write(Path(places_file), text, 0o644,
+                  base=Path(places_file).parent)
+
+
+def desktop_is_gnome(environ=None) -> bool:
+    """True on a GNOME session (Nautilus sidebar needs a bookmark).
+
+    On Cinnamon the mount already appears under Devices in Nemo and
+    a GTK bookmark would duplicate it (item 17), so the bookmark is
+    only added when the session is GNOME without Cinnamon.
+    """
+    env = os.environ if environ is None else environ
+    desktop = str(env.get("XDG_CURRENT_DESKTOP") or "").upper()
+    parts = {part.strip() for part in desktop.replace(";", ":").split(":")}
+    return "GNOME" in parts and "X-CINNAMON" not in parts \
+        and "CINNAMON" not in parts
+
+
+def add_kde_place(places_file: Path, mount_point: Path,
+                  label: str, icon_name: str = "zssync") -> bool:
+    """Add/update the Dolphin sidebar entry for a mount (item 71)."""
+    import xml.etree.ElementTree as ET
+    root = _kde_places_root(places_file)
+    if root is None:
+        return False
+    href = bookmark_uri(mount_point)
+    found = None
+    for bookmark in root.findall("bookmark"):
+        if bookmark.get("href") == href:
+            if found is None:
+                found = bookmark
+            else:
+                root.remove(bookmark)  # drop our duplicates
+    if found is None:
+        found = ET.SubElement(root, "bookmark", {"href": href})
+    title = found.find("title")
+    if title is None:
+        title = ET.SubElement(found, "title")
+    title.text = label
+    info = found.find("info")
+    if info is None:
+        info = ET.SubElement(found, "info")
+    metadata = None
+    for meta in info.findall("metadata"):
+        if meta.get("owner") == "http://www.kde.org":
+            metadata = meta
+            break
+    if metadata is None:
+        metadata = ET.SubElement(
+            info, "metadata", {"owner": "http://www.kde.org"})
+    icon = metadata.find("icon")
+    if icon is None:
+        icon = ET.SubElement(metadata, "icon")
+    icon.set("name", icon_name)
+    try:
+        _write_kde_places(places_file, root)
+    except OSError:
+        return False
+    return True
+
+
+def remove_kde_place(places_file: Path, mount_point: Path) -> bool:
+    """Remove only our Dolphin sidebar entry for a mount."""
+    root = _kde_places_root(places_file)
+    if root is None:
+        return False
+    href = bookmark_uri(mount_point)
+    removed = False
+    for bookmark in root.findall("bookmark"):
+        if bookmark.get("href") == href:
+            root.remove(bookmark)
+            removed = True
+    if not removed:
+        return False
+    try:
+        _write_kde_places(places_file, root)
+    except OSError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Nemo per-folder metadata (best effort, via gio). This only writes
 # per-folder metadata, never Nemo's global settings.
 #
@@ -4408,10 +4543,24 @@ class ZsSyncManager:
         return parse_nemo_thumbnail_pref(res.stdout) if res.returncode == 0 else "unknown"
 
     def ensure_sidebar(self, icon_file: Path | None = None) -> None:
-        """Bookmark + per-folder Nemo metadata. Best effort, never fatal."""
+        """Sidebar entries + per-folder metadata. Best effort.
+
+        Nemo shows the mount under Devices by itself (no bookmark,
+        item 17); Nautilus needs a GTK bookmark on GNOME; Dolphin
+        reads the KDE places file. Each is written only where it is
+        read, so no manager shows the folder twice.
+        """
         try:
-            # Item 17: no GTK bookmark duplicate next to Devices.
-            remove_bookmark(self.paths.bookmarks_file, self.paths.mount_point)
+            if desktop_is_gnome():
+                add_bookmark(self.paths.bookmarks_file,
+                             self.paths.mount_point,
+                             self.paths.mount_point.name)
+            else:
+                remove_bookmark(self.paths.bookmarks_file,
+                                self.paths.mount_point)
+            add_kde_place(self.paths.kde_places_file,
+                          self.paths.mount_point,
+                          self.paths.mount_point.name)
         except OSError as exc:
             self.logger.warning("bookmark failed: %s", redact(str(exc)))
         gio = self.which("gio")

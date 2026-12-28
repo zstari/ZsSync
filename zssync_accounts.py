@@ -1558,6 +1558,8 @@ class AccountManager:
         core.harden_config_permissions(self.paths)
         try:
             core.remove_bookmark(self.paths.bookmarks_file, account.mount_path)
+            core.remove_kde_place(self.paths.kde_places_file,
+                                  account.mount_path)
         except OSError:
             pass
         self.store.remove(account_id)
@@ -1606,8 +1608,21 @@ class AccountManager:
         are never touched. Best effort, never fatal.
         """
         try:
-            core.remove_bookmark(self.paths.bookmarks_file,
-                                 account.mount_path)
+            # Item 71: Nautilus (GNOME) sidebar needs the GTK
+            # bookmark; Nemo would duplicate it next to Devices
+            # (item 17), so it is only added on a GNOME session.
+            # Dolphin reads the KDE places file, which no other
+            # manager shows, so that entry is always maintained.
+            if core.desktop_is_gnome():
+                core.add_bookmark(self.paths.bookmarks_file,
+                                  account.mount_path, account.label)
+            else:
+                core.remove_bookmark(self.paths.bookmarks_file,
+                                     account.mount_path)
+            core.add_kde_place(
+                self.paths.kde_places_file, account.mount_path,
+                account.label,
+                core.provider_icon_name(account.provider))
         except OSError as exc:
             self.logger.warning("bookmark cleanup failed: %s",
                                 core.redact(str(exc)))
@@ -1725,7 +1740,19 @@ class AccountManager:
                         wait_seconds: float = 15,
                         keep_remembered: bool = False,
                         runner_timeout: float | None = None,
-                        lazy_fallback: bool = False) -> None:
+                        lazy_fallback: bool = False,
+                        retries: int = 3) -> None:
+        """Unmount with retries (item 70).
+
+        A busy mount (open file, file manager still listing it)
+        used to fail the whole update install on the first
+        fusermount rc=1, with only a generic message. Now the
+        graceful unmount is retried a few times inside the caller's
+        time budget, the fusermount reason is logged (redacted),
+        and the lazy detach stays a fallback for the callers that
+        allow it (sleep, forced stop) -- never a silent first step,
+        because detaching under an open document can lose writes.
+        """
         account = self._get(account_id)
         if not self.is_mounted_account(account):
             self._mount_procs.pop(account.id, None)
@@ -1740,21 +1767,54 @@ class AccountManager:
         first_timeout = 30.0 if runner_timeout is None else max(
             0.05, float(runner_timeout))
         res = None
-        try:
-            res = self.runner(core.build_unmount_command(
-                fusermount, account.mount_path), timeout=first_timeout)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.logger.warning(
-                "unmount %s graceful attempt failed: %s",
-                account_id, type(exc).__name__)
+        attempts = max(1, int(retries or 1))
+        for attempt in range(1, attempts + 1):
+            if not self.is_mounted_account(account):
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.05:
+                break
+            try:
+                res = self.runner(
+                    core.build_unmount_command(
+                        fusermount, account.mount_path),
+                    timeout=min(first_timeout,
+                                max(0.05, remaining * 0.7)))
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                res = None
+                self.logger.warning(
+                    "unmount %s graceful attempt %d/%d failed: %s",
+                    account_id, attempt, attempts,
+                    type(exc).__name__)
+            if res is not None and res.returncode != 0:
+                reason = core.redact(
+                    (getattr(res, "stderr", "") or "").strip())[:300]
+                self.logger.warning(
+                    "unmount %s graceful attempt %d/%d rc=%s: %s",
+                    account_id, attempt, attempts, res.returncode,
+                    reason or "no fusermount message")
+            if not self.is_mounted_account(account):
+                break
+            if attempt < attempts:
+                # Give the holder (editor, file manager) a moment
+                # to release the mount before trying again.
+                time.sleep(min(1.0, max(
+                    0.05, (deadline - time.monotonic()) / 4)))
         if self.is_mounted_account(account) and (force or lazy_fallback):
             remaining = deadline - time.monotonic()
-            if remaining > 0.05 and (res is None or res.returncode != 0
-                                     or lazy_fallback):
+            if remaining > 0.05:
                 try:
                     res = self.runner(core.build_unmount_command(
                         fusermount, account.mount_path, lazy=True),
                         timeout=max(0.05, remaining * 0.7))
+                    if res is not None and res.returncode != 0:
+                        reason = core.redact(
+                            (getattr(res, "stderr", "") or "")
+                            .strip())[:300]
+                        self.logger.warning(
+                            "unmount %s lazy attempt rc=%s: %s",
+                            account_id, res.returncode,
+                            reason or "no fusermount message")
                 except (OSError, subprocess.TimeoutExpired) as exc:
                     self.logger.warning(
                         "unmount %s lazy attempt failed: %s",
@@ -1770,14 +1830,24 @@ class AccountManager:
                         core.remember_mounted(self.paths, account.id, False)
                     except (OSError, ValueError):
                         pass
+                try:
+                    core.remove_kde_place(self.paths.kde_places_file,
+                                          account.mount_path)
+                    if core.desktop_is_gnome():
+                        core.remove_bookmark(
+                            self.paths.bookmarks_file,
+                            account.mount_path)
+                except OSError:
+                    pass
                 core.log_activity(self.paths, "unmounted", account.label,
                                   account.id)
                 return
             time.sleep(0.2)
-        self.logger.error("unmount %s failed rc=%s", account_id,
-                          None if res is None else res.returncode)
+        self.logger.error(
+            "unmount %s failed rc=%s (mount still busy; an open "
+            "file or program is probably holding it)",
+            account_id, None if res is None else res.returncode)
         raise ZsSyncError("err_unmount_failed")
-
 
     # -- storage / share / trash ---------------------------------------------
     def about(self, account: Account) -> dict | None:

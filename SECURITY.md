@@ -17,7 +17,8 @@ others could abuse:
   exploit details, tokens, or personal data.
 
 Please include: ZsSync version, Linux distribution, provider
-(Google Drive / OneDrive / MEGA / Box), steps to reproduce with a
+(Google Drive / OneDrive / MEGA / Box / own NAS over
+WebDAV, SMB or SFTP), steps to reproduce with a
 test account and test files only, and what you expected versus what
 happened. Never attach real tokens, passwords, client secrets, or
 confidential files to a report.
@@ -29,17 +30,34 @@ language.
 
 ### How ZsSync handles secrets
 
-- **No telemetry, no analytics, no update check, no own server.**
-  ZsSync makes network connections only to the cloud providers you
-  connect (Google, Microsoft, MEGA, Box) for sign-in and sync, and —
-  only when you install from a git clone — `fetch-rclone.sh`
-  downloads the pinned rclone release from the official
-  `downloads.rclone.org` site and verifies its SHA256 checksum.
+- **No telemetry, no analytics, no own server.** ZsSync makes
+  network connections only to the providers you connect (Google,
+  Microsoft, MEGA, Box, or your own NAS over WebDAV, SMB or SFTP)
+  for sign-in and sync, and to GitHub for the update check
+  described below. Only when you install from a git clone does
+  `fetch-rclone.sh` also download the pinned rclone release from
+  the official `downloads.rclone.org` site and verify its SHA256
+  checksum.
+- **Update check and install.** If update notification is enabled
+  in Settings (it can be turned off there), ZsSync queries the
+  GitHub Releases API (`api.github.com`) at most once a day for
+  the latest version number; no data about you is sent. Nothing
+  is downloaded or installed unless you choose Install. On
+  install, the `.deb` is downloaded only from the pinned GitHub
+  release (`github.com`), its size and SHA256 checksum are
+  verified against the release before installation, and the
+  system asks for your password to install it. There is no
+  silent system update and no password bypass.
 - Sign-in tokens and passwords stay on your computer, in
   `~/.config/zssync/` with owner-only permissions (config file
   0600, folders 0700). They are never written to logs,
   notifications, error messages, or command lines.
 - OAuth client secrets you enter are stored the same way, locally.
+- Own-NAS credentials (WebDAV / SMB / SFTP address, user name and
+  password) are stored locally in the same 0600 config. The NAS
+  password is stored obscured — reversible obfuscation, not real
+  encryption — as the wizard and the Help state plainly. Anyone
+  who can read your config file can recover it.
 - The encrypted folder's password is stored obscured (reversible)
   in the local config so the mount can start without asking every
   time; the program says this plainly in the dialog. Anyone who can
@@ -84,7 +102,8 @@ részletekkel:
   részletek, tokenek és személyes adatok nélkül.
 
 A bejelentés tartalmazza: ZsSync verzió, Linux disztribúció,
-szolgáltató (Google Drive / OneDrive / MEGA / Box), reprodukálási
+szolgáltató (Google Drive / OneDrive / MEGA / Box / saját NAS
+WebDAV, SMB vagy SFTP protokollal), reprodukálási
 lépések kizárólag tesztfiókkal és tesztfájlokkal, és hogy mit
 vártál, mi történt helyette. Valódi tokent, jelszót, kliens-titkot
 vagy bizalmas fájlt soha ne csatolj a bejelentéshez.
@@ -95,18 +114,36 @@ változásnapló pedig érthetően elmondja, mi volt a hiba.
 
 ### Hogyan kezeli a ZsSync a titkokat
 
-- **Nincs telemetria, nincs analitika, nincs frissítés-ellenőrzés,
-  nincs saját szerver.** A ZsSync csak a csatlakoztatott
-  felhőszolgáltatókhoz (Google, Microsoft, MEGA, Box) kapcsolódik
-  bejelentkezéshez és szinkronhoz, és — csak git-klónból történő
-  telepítéskor — a `fetch-rclone.sh` tölti le a rögzített rclone
-  kiadást a hivatalos `downloads.rclone.org` oldalról, SHA256
-  ellenőrzőösszeggel ellenőrizve.
+- **Nincs telemetria, nincs analitika, nincs saját szerver.** A
+  ZsSync csak a csatlakoztatott szolgáltatókhoz (Google,
+  Microsoft, MEGA, Box, vagy saját NAS WebDAV, SMB vagy SFTP
+  protokollal) kapcsolódik bejelentkezéshez és szinkronhoz, és a
+  GitHubhoz az alábbi frissítés-ellenőrzéshez. Csak git-klónból
+  történő telepítéskor tölti le a `fetch-rclone.sh` a rögzített
+  rclone kiadást a hivatalos `downloads.rclone.org` oldalról,
+  SHA256 ellenőrzőösszeggel ellenőrizve.
+- **Frissítés-ellenőrzés és telepítés.** Ha a frissítésjelzés be
+  van kapcsolva a Beállításokban (ott ki is kapcsolható), a
+  ZsSync naponta legfeljebb egyszer lekérdezi a GitHub Releases
+  API-t (`api.github.com`) a legújabb verziószámért; rólad
+  semmilyen adatot nem küld. Letöltés és telepítés csak akkor
+  történik, ha a Telepítés gombot választod. Telepítéskor a
+  `.deb` csak a rögzített GitHub-kiadásból (`github.com`)
+  töltődik le, méretét és SHA256 ellenőrzőösszegét telepítés
+  előtt a kiadáshoz ellenőrzi, a telepítéshez pedig a rendszer
+  kér jelszót. Csendes rendszerfrissítés nincs, a jelszót nem
+  kerüli meg.
 - A bejelentkezési tokenek és jelszavak a gépeden maradnak, a
   `~/.config/zssync/` mappában, csak a tulajdonos által olvasható
   jogosultsággal (config fájl 0600, mappák 0700). Naplóba,
   értesítésbe, hibaüzenetbe és parancssorba soha nem kerülnek.
 - A megadott OAuth kliens-titkok ugyanígy, helyben tárolódnak.
+- A saját NAS hitelesítő adatai (WebDAV / SMB / SFTP cím,
+  felhasználónév és jelszó) helyben, ugyanabban a 0600-as
+  configban tárolódnak. A NAS-jelszó elfedve tárolódik —
+  visszafejthető obfuszkálással, nem valódi titkosítással —,
+  ahogy a varázsló és a Súgó is világosan kimondja. Aki a config
+  fájlodat el tudja olvasni, a jelszót is vissza tudja fejteni.
 - A titkosított mappa jelszava elfedve (visszafejthetően) tárolódik a
   helyi configban, hogy a csatolás ne kérdezze minden alkalommal; a
   program ezt a párbeszédablakban világosan kiírja. Aki a config
