@@ -110,7 +110,7 @@ bejelentkezés.
 - **Titkosított mappa:** később, a Fiókok nézetből hozható létre
   meglévő fiók fölé, saját jelszóval.
 
-Csatlakozás után a fiók mappája megjelenik a Nemo oldalsávjában.
+Csatlakozás után a fiók mappája megjelenik a fájlkezelő oldalsávjában.
 További fiók bármikor hozzáadható a Fiókok nézetből.
 
 ### Saját Google OAuth-kliens (javasolt)
@@ -151,7 +151,7 @@ gépeden tárolódik.
   visszavonása, kuka és korábbi verziók, titkosított mappa
   hozzáadása, fiók eltávolítása. A fiók eltávolítása törli a
   bejelentkezési adatot, de a kitűzött másolataidat soha.
-- **Fájlok:** a csatolt mappát Nemóban böngészed a megszokott
+- **Fájlok:** a csatolt mappát a fájlkezelőben böngészed a megszokott
   módon, vagy a ZsSync Fájlok nézetében látod a szinkronállapotot,
   méretet és módosítási dátumot.
 - **Szinkronmappák:** helyi mappa hozzáadása, az első szinkron
@@ -191,8 +191,8 @@ jelszóval.
 - A felhőbeli változás észlelése perces, nem másodperces. Internet
   nélkül csak a kitűzött és gyorsítótárban lévő fájlok nyílnak
   meg.
-- Az állapotjelzések és jobb klikk akciók Nemo-funkciók; más
-  fájlkezelőben nem garantáltak.
+- Az állapotjelzések Nemóban és Nautilusban jelennek meg;
+  Dolphinban jobb klikk akciók és oldalsáv van, állapotjelzés nincs.
 - A ZsSync nem helyettesíti a biztonsági mentést: a törlés és a
   felülírás is szinkronizálódik (visszaállítható mentéssel).
   Fontos fájlokról legyen mentésed, és először tesztmappával

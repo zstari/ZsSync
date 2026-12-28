@@ -105,7 +105,7 @@ On first start a wizard opens: pick a provider, then sign in.
 - **Encrypted folder:** created later from the Accounts view, on
   top of an existing account, with its own password.
 
-After connecting, the account's folder appears in the Nemo sidebar.
+After connecting, the account's folder appears in the file manager sidebar.
 Add more accounts any time from the Accounts view.
 
 ### Your own Google OAuth client (recommended)
@@ -142,7 +142,7 @@ one. Both are stored only on your computer.
   folder, sharing link, revoke sharing, trash and earlier versions,
   add encrypted folder, remove account. Removing an account deletes
   its sign-in data but never your pinned copies.
-- **Files:** browse the mounted folder in Nemo as usual, or use the
+- **Files:** browse the mounted folder in your file manager as usual, or use the
   Files view in ZsSync to see sync state, size and modified date.
 - **Sync folders:** add a local folder, review the first-sync
   preview, approve it; after that, automatic sync runs on its own.
@@ -176,8 +176,8 @@ with the same cloud folder name and password.
   them in the browser.
 - Cloud changes are noticed within minutes, not seconds. Offline,
   only pinned and cached files open.
-- Emblems and right-click actions are a Nemo feature; other file
-  managers are not guaranteed.
+- Status emblems appear in Nemo and Nautilus; Dolphin has
+  right-click actions and a sidebar entry, but no emblems.
 - ZsSync is not a backup replacement: sync also syncs deletions
   and overwrites (with restorable backups). Keep backups of
   important files, and start with a test folder.
