@@ -344,7 +344,7 @@ class TestPositioning(unittest.TestCase):
             self.assertIn("Kubuntu", text)
             self.assertIn("Nautilus", text)
             self.assertIn("Dolphin", text)
-            self.assertIn("zssync_1.3.0_amd64.deb", text)
+            self.assertIn("zssync_1.4.0_amd64.deb", text)
         self.assertIn("major Linux distributions", APP_SRC)
         self.assertIn("nagy Linux disztribúciókon", APP_SRC)
         self.assertIn("major Linux", BUILD_SRC)
@@ -354,7 +354,7 @@ class TestPositioning(unittest.TestCase):
         self.assertIn("nagy Linux disztribúciókon", install)
 
     def test_version(self):
-        self.assertEqual(core.__version__, "1.3.0")
+        self.assertEqual(core.__version__, "1.4.0")
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 APP_NAME = "ZsSync"
 REMOTE_NAME = "zssync-gdrive"
 BOOKMARK_LABEL = "Google Drive"
@@ -658,7 +658,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "set_group_sync": "Szinkronizálás és automatizmus",
         "set_group_safety": "Biztonság és mentések",
         "set_group_advanced": "Haladó",
-        "set_hint_language": "A felület nyelve. A „Rendszer nyelve” a Mint nyelvét követi.",
+        "set_hint_language": "A felület nyelve. A „Rendszer nyelve” a rendszer nyelvét követi.",
         "set_hint_cache_gb": "Ennyi helyet használhat legfeljebb a letöltött fájlok gyorsítótára ezen a gépen, az összes fiókra együtt. Ha betelik, a legrégebbi, nem kitűzött fájlok kikerülnek belőle (a felhőben megmaradnak).",
         "set_hint_cache_age": "A nem használt letöltött fájlok ennyi idő után törlődnek a gépről. 720 óra = 30 nap. A felhőben minden megmarad.",
         "set_hint_poll": "Ilyen gyakran ellenőrzi a program, változott-e valami a felhőben. Kisebb érték: frissebb lista, kicsit több hálózati forgalom.",
@@ -1155,7 +1155,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "set_group_sync": "Sync and automation",
         "set_group_safety": "Safety and backups",
         "set_group_advanced": "Advanced",
-        "set_hint_language": "Interface language. “System language” follows your Mint language.",
+        "set_hint_language": "Interface language. “System language” follows your system language.",
         "set_hint_cache_gb": "Maximum space the downloaded-file cache may use on this computer, across all accounts together. When full, the oldest non-pinned files leave the cache (they stay in the cloud).",
         "set_hint_cache_age": "Downloaded files that are not used are removed from this computer after this time. 720 hours = 30 days. Everything stays in the cloud.",
         "set_hint_poll": "How often the program checks whether anything changed in the cloud. Smaller: fresher lists, slightly more network traffic.",
@@ -3895,6 +3895,149 @@ def build_unmount_command(fusermount_bin: str, mount_point: Path,
     return cmd
 
 
+def release_cwd_from(mount_point: Path) -> bool:
+    """Leave mount_point if this process sits inside it (item 80).
+
+    A process whose working directory is inside a FUSE mount holds
+    the mount busy, and a fusermount child would inherit that cwd
+    and block itself. ZsSync never needs to sit inside a cloud
+    folder, so move to the home directory (or /) before unmounting.
+    Returns True when the cwd had to move.
+    """
+    try:
+        cwd = Path(os.getcwd())
+    except OSError:
+        cwd = None
+    if cwd is not None and not is_within(cwd, mount_point):
+        return False
+    for target in (Path.home(), Path("/")):
+        try:
+            if target.is_dir():
+                os.chdir(target)
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def run_unmount_command(runner, cmd: list[str], timeout: float):
+    """Run fusermount from a neutral cwd (item 80).
+
+    The default runner accepts ``cwd``; injected test runners from
+    before item 80 may not, so only pass it when supported.
+    """
+    try:
+        params = inspect.signature(runner).parameters
+        supports_cwd = "cwd" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD
+            for p in params.values())
+    except (TypeError, ValueError):
+        supports_cwd = False
+    if supports_cwd:
+        return runner(cmd, timeout=timeout, cwd="/")
+    return runner(cmd, timeout=timeout)
+
+
+def unmount_with_retries(*, runner, fusermount: str,
+                         mount_point: Path, is_mounted_fn,
+                         wait_seconds: float,
+                         runner_timeout: float | None = None,
+                         lazy_allowed: bool = False,
+                         logger=None, label: str = "unmount"):
+    """Graceful fusermount, retried until the budget runs out.
+
+    Item 80 (live, 2026-12-29): quitting failed with "a program is
+    probably still using the folder" although nothing was using
+    the mount -- ``fuser -m`` was empty and a manual
+    ``fusermount3 -u`` succeeded at once. The old code made three
+    quick attempts inside about two seconds and then only polled
+    /proc/mounts until the deadline without ever calling
+    fusermount again, so a holder that released the mount a few
+    seconds in (file manager listing, emblem/thumbnail scan, GVFS
+    metadata) still guaranteed failure. Now the graceful attempt
+    repeats for the whole budget; the lazy detach, where the
+    caller allows it, keeps a reserved slice near the end and is
+    never the silent first step. Returns (last_result, attempts,
+    deadline); the caller checks is_mounted_fn() for the outcome
+    and does its own cleanup.
+    """
+    log = logger or logging.getLogger("zssync")
+    total = max(0.05, float(wait_seconds))
+    deadline = time.monotonic() + total
+    release_cwd_from(mount_point)
+    first_timeout = 30.0 if runner_timeout is None else max(
+        0.05, float(runner_timeout))
+    # Reserve the tail of the budget for the lazy detach so the
+    # graceful retries cannot starve it (sleep must fit its budget).
+    lazy_reserve = min(3.0, total * 0.25) if lazy_allowed else 0.0
+    lazy_at = deadline - lazy_reserve
+    interval = min(1.0, max(0.25, total / 15.0))
+    res = None
+    attempts = 0
+    lazy_done = False
+    last_reason = None
+
+    def _attempt(lazy: bool, budget_end: float):
+        nonlocal res, attempts, last_reason
+        attempts += 1
+        remaining = budget_end - time.monotonic()
+        timeout = min(first_timeout, max(0.05, remaining * 0.7))
+        try:
+            res = run_unmount_command(
+                runner,
+                build_unmount_command(fusermount, mount_point,
+                                      lazy=lazy),
+                timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            res = None
+            reason = type(exc).__name__
+            if reason != last_reason:
+                log.warning("%s %s attempt %d failed: %s", label,
+                            "lazy" if lazy else "graceful",
+                            attempts, reason)
+                last_reason = reason
+            return
+        if res is not None and res.returncode != 0:
+            reason = redact(
+                (getattr(res, "stderr", "") or "").strip())[:300]
+            if reason != last_reason:
+                log.warning("%s %s attempt %d rc=%s: %s", label,
+                            "lazy" if lazy else "graceful",
+                            attempts, res.returncode,
+                            reason or "no fusermount message")
+                last_reason = reason
+
+    while time.monotonic() < deadline:
+        if not is_mounted_fn():
+            break
+        now = time.monotonic()
+        if lazy_allowed and not lazy_done and now >= lazy_at:
+            lazy_done = True
+            _attempt(lazy=True, budget_end=deadline)
+        else:
+            budget_end = lazy_at if (lazy_allowed
+                                     and not lazy_done) else deadline
+            _attempt(lazy=False, budget_end=budget_end)
+        if not is_mounted_fn():
+            break
+        if res is not None and res.returncode == 0:
+            # fusermount succeeded but the mount row lingers while
+            # rclone exits: give it a moment before trying again.
+            poll_end = min(deadline, time.monotonic() + 1.0)
+            while time.monotonic() < poll_end and is_mounted_fn():
+                time.sleep(0.1)
+            if not is_mounted_fn():
+                break
+        now = time.monotonic()
+        wake = deadline
+        if lazy_allowed and not lazy_done:
+            wake = min(wake, lazy_at)
+        pause = min(interval, wake - now)
+        if pause > 0:
+            time.sleep(pause)
+    return res, attempts, deadline
+
+
 def build_disconnect_command(rclone_bin: str, paths: Paths,
                              remote: str = REMOTE_NAME) -> list[str]:
     return [rclone_bin, "config", "delete", remote,
@@ -4476,13 +4619,14 @@ class Result:
 
 def _default_runner(cmd: list[str], input_text: str | None = None,
                     timeout: float | None = None,
-                    env: dict | None = None) -> Result:
+                    env: dict | None = None,
+                    cwd: str | None = None) -> Result:
     # Always sanitized: an inherited RCLONE_<BACKEND>_* variable must
     # never override the owner-only config (see sanitized_rclone_env).
     full_env = sanitized_rclone_env(env)
     proc = subprocess.run(cmd, input=input_text, capture_output=True,
                           text=True, timeout=timeout, shell=False,
-                          env=full_env)
+                          env=full_env, cwd=cwd)
     return Result(proc.returncode, proc.stdout or "", proc.stderr or "")
 
 
@@ -4755,43 +4899,30 @@ class ZsSyncManager:
     def unmount(self, force: bool = False, wait_seconds: float = 15,
                 runner_timeout: float | None = None,
                 lazy_fallback: bool = False) -> None:
+        # Item 80: retry for the whole budget (see
+        # unmount_with_retries), release our own cwd from inside
+        # the mount, lazy detach only where the caller allows it.
         if not is_mounted(self.paths.mount_point, self._mounts()):
             self._mount_proc = None
             return
         fusermount = self.fusermount_bin()
-        deadline = time.monotonic() + max(0.05, float(wait_seconds))
-        res = None
-        try:
-            res = self.runner(
-                build_unmount_command(fusermount, self.paths.mount_point),
-                timeout=30.0 if runner_timeout is None else max(
-                    0.05, float(runner_timeout)))
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            self.logger.warning("unmount graceful attempt failed: %s",
-                                type(exc).__name__)
-        if is_mounted(self.paths.mount_point, self._mounts()) and \
-                (force or lazy_fallback):
-            remaining = deadline - time.monotonic()
-            if remaining > 0.05 and (res is None or res.returncode != 0
-                                     or lazy_fallback):
-                try:
-                    res = self.runner(build_unmount_command(
-                        fusermount, self.paths.mount_point, lazy=True),
-                        timeout=max(0.05, remaining * 0.7))
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    self.logger.warning(
-                        "unmount lazy attempt failed: %s",
-                        type(exc).__name__)
-        while time.monotonic() < deadline:
-            if not is_mounted(self.paths.mount_point, self._mounts()):
-                proc, self._mount_proc = self._mount_proc, None
-                kill_process_group(proc, grace_seconds=max(
-                    0.05, min(2.0, deadline - time.monotonic())))
-                self.logger.info("unmounted")
-                return
-            time.sleep(0.2)
+        res, attempts, deadline = unmount_with_retries(
+            runner=self.runner, fusermount=fusermount,
+            mount_point=self.paths.mount_point,
+            is_mounted_fn=lambda: is_mounted(
+                self.paths.mount_point, self._mounts()),
+            wait_seconds=wait_seconds,
+            runner_timeout=runner_timeout,
+            lazy_allowed=bool(force or lazy_fallback),
+            logger=self.logger, label="unmount")
+        if not is_mounted(self.paths.mount_point, self._mounts()):
+            proc, self._mount_proc = self._mount_proc, None
+            kill_process_group(proc, grace_seconds=max(
+                0.05, min(2.0, deadline - time.monotonic())))
+            self.logger.info("unmounted")
+            return
         self.logger.error(
-            "unmount failed rc=%s err=%s",
-            None if res is None else res.returncode,
+            "unmount failed after %d attempt(s) rc=%s err=%s",
+            attempts, None if res is None else res.returncode,
             "" if res is None else redact(res.stderr[-500:]))
         raise ZsSyncError("err_unmount_failed")

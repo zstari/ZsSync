@@ -36,6 +36,10 @@ csatlakoztatható egyszerre, mindegyik saját oldalsáv-bejegyzéssel.
   mindháromban, állapotjelzések Nemóban és Nautilusban (zöld
   pipa = gépen van, kék felhő = csak felhőben, szinkron nyilak,
   hiba/ütközés és megosztás jel).
+- **Fájlok nézet.** Jobb klikk menü megnyitással, kitűzéssel,
+  megosztással, verziókkal, átnevezéssel és törléssel, több
+  kijelölés, rendezés és szűrés, keresés az egész fiókban,
+  előnézet, kattintható útvonal és húzd-és-ejtsd feltöltés.
 - **Kitűzés.** Jobb klikk egy fájlon vagy mappán → *Mindig
   elérhető legyen* az offline másolathoz; a *Hely felszabadítása*
   törli a helyi másolatot. A fájl mindkét esetben a felhőben marad.
@@ -80,7 +84,7 @@ Töltsd le a legújabb `.deb` csomagot a
 kattints rá duplán a fájlkezelőben, vagy:
 
 ```bash
-sudo apt install ./zssync_1.3.0_amd64.deb
+sudo apt install ./zssync_1.4.0_amd64.deb
 ```
 
 A függőségeket a csomagkezelő telepíti; a telepítés nem indít

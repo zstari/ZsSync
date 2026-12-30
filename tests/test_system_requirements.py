@@ -28,7 +28,7 @@ def read(name):
 
 class TestRequirementStated(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(core.__version__, "1.3.0")
+        self.assertEqual(core.__version__, "1.4.0")
 
     def test_readme_en(self):
         text = read("README.md")

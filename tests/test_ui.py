@@ -137,7 +137,7 @@ class UiTestCase(unittest.TestCase):
 
     def test_wizard_pages_and_provider_choice(self):
         wizard = app_mod.ConnectWizard(self.window)
-        self.assertEqual(len(wizard.pageIds()), 4)
+        self.assertEqual(len(wizard.pageIds()), 6)
         self.assertEqual(wizard.selected_provider(), "drive")
         wizard.set_provider("mega")
         self.assertEqual(wizard.selected_provider(), "mega")

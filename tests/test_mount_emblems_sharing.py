@@ -711,7 +711,8 @@ class TestOAuthGuide(Base):
             account_manager=None, sync_store=None)
         wizard = app_mod.ConnectWizard(window)
         wizard.show()
-        wizard.next()
+        wizard.next()  # welcome -> provider (1.4.0)
+        wizard.next()  # provider -> credentials
         self.qt.processEvents()
         self.assertTrue(wizard.oauth_guide_btn.isVisible())
         self.assertIn("lépésről lépésre",

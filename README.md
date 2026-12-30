@@ -35,6 +35,10 @@ at once, each with its own sidebar entry.
   three, status emblems in Nemo and Nautilus (green tick = on
   this computer, blue cloud = cloud only, sync arrows,
   error/conflict and shared marks).
+- **Files view.** Right-click menu with open, pin, share,
+  versions, rename and delete, multi-select, sorting and
+  filtering, search across the whole account, preview, clickable
+  path and drag-and-drop upload.
 - **Pinning.** Right-click a file or folder → *Always keep on this
   device* for an offline copy; *Free up space* removes the local
   copy again. The file stays in the cloud either way.
@@ -78,7 +82,7 @@ Download the latest `.deb` from the
 double-click it in the file manager, or:
 
 ```bash
-sudo apt install ./zssync_1.3.0_amd64.deb
+sudo apt install ./zssync_1.4.0_amd64.deb
 ```
 
 Dependencies are installed by the package manager; installing never

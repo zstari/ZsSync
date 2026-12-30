@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ZsSync PyQt6 interface (1.3.0).
+"""ZsSync PyQt6 interface (1.4.0).
 
 All logic lives in zssync_core / zssync_accounts / zssync_sync; this file
 only presents it. Every visible string comes from the core translation
@@ -27,8 +27,8 @@ import threading
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import (QObject, QSize, Qt, QThread, QTimer, QUrl,
-                          pyqtSignal)
+from PyQt6.QtCore import (QMimeData, QObject, QSize, Qt, QThread,
+                          QTimer, QUrl, pyqtSignal)
 from PyQt6.QtGui import (QAction, QColor, QDesktopServices, QFont,
                          QIcon, QPalette, QPixmap, QPixmapCache)
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
@@ -38,7 +38,8 @@ from PyQt6.QtWidgets import (
     QFrame, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea,
     QSlider, QSpinBox, QSystemTrayIcon, QMenu,
-    QHeaderView, QSizePolicy, QTabWidget, QTreeWidget, QTreeWidgetItem,
+    QAbstractItemView, QHeaderView, QSizePolicy, QTabWidget,
+    QTreeWidget, QTreeWidgetItem,
     QVBoxLayout,
     QWidget, QWizard, QWizardPage,
 )
@@ -348,7 +349,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_nas_title": "Saját NAS (WebDAV, SMB, SFTP)",
         "help_sec_nas_body": "Válaszd a „Saját NAS” típust, majd a protokollt: WebDAV, SMB vagy SFTP. WebDAV-nál a teljes címet add meg (pl. https://nas.local:5006/dav), SMB/SFTP-nél a gép nevét vagy IP-címét, szükség esetén porttal. Opcionálisan megadhatod, melyik mappát csatoljam a NAS-ról. Mentés előtt a „Kapcsolat tesztelése” gombbal ellenőrizheted az adatokat; a teszt semmit nem ment el. A jelszó obfuszkált formában tárolódik a csak általad olvasható beállításfájlban, naplóba soha nem kerül. SFTP-nél az első csatlakozáskor rögzítem a szerver kulcsát, későbbi kulcsváltozásnál megtagadom a csatlakozást. A NAS-fiók ugyanúgy csatolható, kitűzhető és szinkronizálható, mint a többi; megosztási linket és kukát a ZsSync NAS-nál nem ad, azt a NAS felületén intézd. Tárhelyadatot csak akkor mutatok, ha a szerver közli.",
         "help_sec_files_title": "Fájlok megnyitása, kitűzése, felszabadítása",
-        "help_sec_files_body": "Megnyitásra a fájl letöltődik a gyorsítótárba, és a módosításod feltöltődik. Jobb kattintással a fájlkezelőben, vagy a Fájlok nézetben kitűzheted („Mindig elérhető legyen”), így internet nélkül is elérhető marad, és a kitűzött másolat automatikusan frissül, ha a felhőben változik. A „Hely felszabadítása” a helyi másolatot törli, a felhőben vagy NAS-on lévő fájl megmarad. Fel nem töltött módosítást sosem törlök: ilyenkor a felszabadítást megtagadom, amíg a feltöltés meg nem történik. Állapotjelzések Nemóban és Nautilusban: zöld pipa = ezen a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizálás, piros = hiba vagy ütközés. Dolphinban a jobbklikkes ZsSync menü és az oldalsáv-bejegyzés működik, állapotjelzés ott nem jelenik meg.",
+        "help_sec_files_body": "Megnyitásra a fájl letöltődik a gyorsítótárba, és a módosításod feltöltődik. Jobb kattintással a fájlkezelőben, vagy a Fájlok nézetben kitűzheted („Mindig elérhető legyen”), így internet nélkül is elérhető marad, és a kitűzött másolat automatikusan frissül, ha a felhőben változik. A „Hely felszabadítása” a helyi másolatot törli, a felhőben vagy NAS-on lévő fájl megmarad. Fel nem töltött módosítást sosem törlök: ilyenkor a felszabadítást megtagadom, amíg a feltöltés meg nem történik. Állapotjelzések Nemóban és Nautilusban: zöld pipa = ezen a gépen is megvan, felhő = csak a felhőben, nyilak = szinkronizálás, piros = hiba vagy ütközés. Dolphinban a jobbklikkes ZsSync menü és az oldalsáv-bejegyzés működik, állapotjelzés ott nem jelenik meg. A Fájlok nézetben jobb kattintással megnyithatsz, kitűzhetsz, felszabadíthatsz, megoszthatsz, verziókat és kukát nézhetsz, átnevezhetsz és törölhetsz; több elemet is kijelölhetsz, rendezhetsz és szűrhetsz, kereshetsz az egész fiókban, és fájlokat húzhatsz be feltöltéshez.",
         "help_sec_share_title": "Megosztás és visszavonás",
         "help_sec_share_body": "Google Drive, OneDrive és Box esetén kérhetsz megosztási linket: korlátozott (csak meghívottak), nyilvános megtekintő vagy nyilvános szerkesztő, illetve meghívhatsz valakit e-mailben megtekintésre vagy szerkesztésre. Alapértelmezés a korlátozott megosztás; nyilvános link csak külön választással készül, és küldés előtt mindig megerősítést kérek. Amit a szolgáltató nem enged, azt a párbeszédablak kimondja. A link visszavonása után a link nem működik, de akit e-mailben meghívtál, annak a hozzáférése megmaradhat; őket a szolgáltató webes felületén távolítsd el. MEGA, NAS és titkosított mappa esetén megosztási linket a ZsSync nem ad.",
         "help_sec_crypt_title": "Titkosított mappa",
@@ -369,6 +370,65 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_trouble_body": "Csatlakozási hiba: ellenőrizd az internet- vagy hálózati kapcsolatot, a bejelentkezési adatokat, NAS-nál a címet, protokollt és portot. Google Drive-nál a közös kliens korlátozása okozhat hibát; saját OAuth-klienssel ez elkerülhető.\nElakadt csatolás: a Fiókok nézetben állítsd le, majd csatold újra. Ha a program régi példánya vagy duplikált csatolás fut, induláskor felajánlom a leállításukat.\nNapló helye: ~/.local/share/zssync/logs/zssync.log, fiókonként külön rclone-napló is készül ugyanott. A napló titkokat nem tartalmaz.\nHa egy fájl nem töltődik fel, nézd meg a Tevékenység nézetet és a szabad helyet a gépen és a tárhelyen.\nTelepítési hiba python3-pyqt6 függőséggel: a rendszer túl régi, Ubuntu 24.04 alapú vagy újabb rendszer kell (lásd Rendszerkövetelmény).",
         "help_sec_safety_title": "Biztonság és adatvédelem",
         "help_sec_safety_body": "Nincs telemetria: az adataid csak ahhoz a szolgáltatóhoz vagy NAS-hoz mennek, amelyet csatlakoztattál, a frissítéskeresés pedig a GitHubhoz. A bejelentkezési adatok a csak általad olvasható beállításfájlban tárolódnak; a jelszavak obfuszkált (elfedett, nem valódi titkosítású) formában, ezért a beállításfájlt kezeld titokként. A telepítő soha nem indít rendszerfrissítést.",
+        "set_group_general_desc": "Nyelv, kinézet, betűméret és a program alapvető működése.",
+        "set_group_space_desc": "Mennyi helyet használhat a gyorsítótár ezen a gépen.",
+        "set_group_sync_desc": "Automatikus csatolás, szinkron és akkumulátor-kímélés.",
+        "set_group_safety_desc": "Törlésvédelem és a biztonsági másolatok megőrzése.",
+        "set_thumbnail_desc": "Előnézeti képek a fájlkezelőben, teljes fájl letöltése nélkül.",
+        "set_group_advanced_desc": "Ritkán szükséges beállítások, például kizárási minták.",
+        "set_advanced_toggle": "Haladó beállítások mutatása",
+        "wizard_welcome_title": "Üdvözöl a ZsSync",
+        "wizard_welcome_body": "Ez a varázsló végigvezet egy felhőfiók vagy saját NAS csatlakoztatásán.\n\n1. Válaszd ki a szolgáltatót.\n2. Jelentkezz be a szolgáltató saját oldalán, vagy add meg a NAS adatait.\n3. Állítsd be, legfeljebb mennyi helyet használhat a gyorsítótár ezen a gépen.\n4. A végén összefoglalót kapsz.\n\nA fájljaid csak megnyitásra töltődnek le, magától semmi nem töltődik le. Bármikor kiléphetsz, a félkész csatlakozás nem marad meg.",
+        "wizard_provider_desc_drive": "Google Drive: dokumentumok és fájlok a Google felhőjében. Saját OAuth-kliens ajánlott.",
+        "wizard_provider_desc_onedrive": "OneDrive: a Microsoft felhője, bejelentkezés a böngészőben.",
+        "wizard_provider_desc_mega": "MEGA: e-mail címmel és jelszóval, kétlépcsős kóddal is.",
+        "wizard_provider_desc_box": "Box: bejelentkezés a böngészőben, a Box saját oldalán.",
+        "wizard_provider_desc_nas": "Saját NAS: a saját hálózati tárolód WebDAV, SMB vagy SFTP kapcsolattal.",
+        "wizard_signin_steps_title": "A bejelentkezés lépései",
+        "wizard_signin_steps_oauth": "1. A Tovább gombra a böngésződben nyílik meg a szolgáltató bejelentkezési oldala.\n2. Ott jelentkezz be, és engedélyezd a hozzáférést.\n3. Utána térj vissza ide; a csatlakozás magától folytatódik. A jelszavadat a ZsSync nem látja.",
+        "wizard_signin_steps_mega": "1. Add meg a MEGA e-mail címedet és jelszavadat.\n2. Ha kétlépcsős azonosítást használsz, a kódot is írd be.\n3. A Tovább gombra a program ellenőrzi a bejelentkezést.",
+        "wizard_signin_steps_nas": "1. Válaszd ki a protokollt, és add meg a NAS címét.\n2. Add meg a felhasználónevet és a jelszót.\n3. A Kapcsolat tesztelése gombbal ellenőrizheted az adatokat mentés nélkül.",
+        "wizard_space_title": "Helykorlát ezen a gépen",
+        "wizard_space_body": "Legfeljebb ennyi helyet használhat a gyorsítótár az összes fiókodhoz együtt. A kitűzött másolatok külön számítanak. Később a Beállításokban bármikor módosíthatod.",
+        "wizard_space_label": "Gyorsítótár korlátja (GB):",
+        "wizard_summary_title": "Összefoglaló",
+        "wizard_summary_body": "Fiók: {label}\nSzolgáltató: {provider}\nGyorsítótár korlátja: {gb} GB\n\nA mappa a fájlkezelő oldalsávjában jelenik meg. A fájlok csak megnyitásra töltődnek le; amit offline is elérni szeretnél, tűzd ki jobb kattintással.",
+        "help_sec_first_title": "Első lépések új felhasználóknak",
+        "help_sec_first_body": "1. Indítsd el a varázslót a Fiókok nézetben, és válaszd ki a szolgáltatót.\n2. Jelentkezz be a szolgáltató saját oldalán a böngészőben (MEGA és NAS esetén a varázslóban add meg az adatokat).\n3. A csatlakozás után a mappád megjelenik a fájlkezelő oldalsávjában.\n4. Nyiss meg egy fájlt: csak ekkor töltődik le. Böngészéskor semmi nem töltődik le.\n5. Amit internet nélkül is elérni szeretnél, tűzd ki jobb kattintással: Mindig elérhető legyen.\n6. A helykorlátot és a témát a Beállításokban állíthatod.",
+        "help_sec_google_title": "Google Drive lépésről lépésre",
+        "help_sec_google_body": "1. A varázslóban válaszd a Google Drive szolgáltatót.\n2. Ajánlott saját OAuth-klienst készíteni a varázsló lépései szerint, mert a közös klienst a Google korlátozza.\n3. Másold be a Client ID és a titok mezőt; ezek csak ezen a gépen maradnak.\n4. A Tovább gombra a böngészőben nyílik a Google bejelentkezése. Ha figyelmeztet, hogy az alkalmazást nem ellenőrizte: Advanced → Continue → Allow. Ez a saját alkalmazásod.\n5. Engedélyezés után térj vissza a ZsSyncbe, a csatlakozás magától befejeződik.",
+        "help_sec_onedrive_title": "OneDrive lépésről lépésre",
+        "help_sec_onedrive_body": "1. A varázslóban válaszd a OneDrive szolgáltatót.\n2. A Tovább gombra a böngészőben nyílik a Microsoft bejelentkezése.\n3. Jelentkezz be, és engedélyezd a hozzáférést.\n4. Ha több meghajtód van, a program megkérdezi, melyiket csatolja; ellenőrizd a nevet és az e-mail címet.\n5. A mappa ezután megjelenik a fájlkezelő oldalsávjában.",
+        "help_sec_mega_title": "MEGA lépésről lépésre",
+        "help_sec_mega_body": "1. A varázslóban válaszd a MEGA szolgáltatót.\n2. Add meg az e-mail címedet és a jelszavadat.\n3. Ha kétlépcsős azonosítást használsz, a kódot is írd be; a kód gyorsan lejár, ezért frisset adj meg.\n4. A Tovább gombra a program ellenőrzi a bejelentkezést.\nA jelszó obfuszkált, a kétlépcsős kód nyílt szövegként tárolódik a csak általad olvasható beállításfájlban, ezért azt kezeld jelszóként.",
+        "help_sec_box_title": "Box lépésről lépésre",
+        "help_sec_box_body": "1. A varázslóban válaszd a Box szolgáltatót.\n2. A Tovább gombra a böngészőben nyílik a Box bejelentkezése.\n3. Jelentkezz be, és engedélyezd a hozzáférést; a jelszavadat a ZsSync soha nem látja.\n4. A mappa ezután megjelenik a fájlkezelő oldalsávjában.",
+        "help_sec_faq_title": "Gyakori kérdések és hibák",
+        "help_sec_faq_body": "Miért nem töltődik le minden fájl? Ez a lényeg: a fájlok csak megnyitásra vagy kitűzésre töltődnek le, így kevés helyet foglalnak.\nNem jelenik meg a mappa az oldalsávban: nézd meg a Fiókok nézetben, csatolva van-e, és csatold újra.\nA bejelentkezés lejárt: csatlakoztasd újra a fiókot a varázslóval, a fájljaid megmaradnak.\nGoogle-hiba a közös kliensről: készíts saját OAuth-klienst a varázsló lépései szerint.\nEgy fájl nem nyílik meg: ellenőrizd az internetkapcsolatot és a szabad helyet.\nA bélyegkép hiányzik: MEGA és NAS esetén a szolgáltató nem ad előnézetet, ott csak a már letöltött fájlok kapnak bélyegképet.\nHova kerülnek a módosításaim? Megnyitás után a gyorsítótárba, mentéskor feltöltődnek a felhőbe; a Tevékenység nézetben követheted.",
+        "files_search_account": "Keresés az egész fiókban…",
+        "files_filter_all": "Minden elem",
+        "files_filter_pinned": "Csak kitűzött",
+        "files_filter_cloud": "Csak a felhőben",
+        "files_filter_folders": "Csak mappák",
+        "files_filter_files": "Csak fájlok",
+        "files_open_item": "Megnyitás",
+        "files_preview": "Előnézet",
+        "files_preview_none": "Ehhez az elemhez nincs előnézeti kép. A teljes fájl nem töltődött le.",
+        "files_rename": "Átnevezés…",
+        "files_rename_title": "Átnevezés",
+        "files_rename_label": "Új név:",
+        "files_delete": "Törlés…",
+        "files_delete_confirm": "Biztosan törlöd? A törlés a felhőben is megtörténik, és szinkronizálódik. Elemek: {count}",
+        "files_versions_trash": "Kuka és korábbi verziók…",
+        "files_selected_count": "{count} elem kijelölve",
+        "files_action_done": "Kész: {count} elem.",
+        "files_action_failed": "Nem sikerült minden elemnél: {count} hiba. Részletek a Tevékenység nézetben és a naplóban.",
+        "files_drop_hint": "Fájlokat húzhatsz ide a feltöltéshez; a kijelölt elemeket kihúzhatod egy mappába a letöltéshez.",
+        "files_upload_confirm": "{count} elem feltöltése ide: {folder}. Folytatod?",
+        "files_upload_done": "Feltöltve: {count} elem.",
+        "files_name_exists": "Ilyen nevű elem már létezik itt: {name}. Semmit nem írtam felül.",
+        "files_invalid_name": "A név nem lehet üres, és nem tartalmazhat / jelet.",
+        "files_rename_pinned": "Kitűzött elemet nem nevezek át, mert a kitűzött másolat elszakadna tőle. Előbb szabadítsd fel a helyet, nevezd át, majd tűzd ki újra.",
         "about_license": "Licenc: MIT. Készítő: Zsolt Tari.",
         "about_author": "Készítő: Zsolt Tari",
         "update_unmount_busy": "A frissítés telepítése előtt nem sikerült leállítani egy csatolást, valószínűleg nyitott fájl vagy program használja. Zárd be a felhőmappából megnyitott fájlokat és programokat, majd próbáld újra. A jelenlegi verzió változatlanul működik. Újrapróbálod?",
@@ -460,7 +520,7 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_nas_title": "Own NAS (WebDAV, SMB, SFTP)",
         "help_sec_nas_body": "Choose “Own NAS”, then the protocol: WebDAV, SMB or SFTP. For WebDAV enter the full address (e.g. https://nas.local:5006/dav); for SMB/SFTP the host name or IP address, with a port if needed. Optionally pick which folder on the NAS to mount. Before saving, “Test connection” checks the details without saving anything. The password is stored obscured in the owner-only config file and never reaches a log. For SFTP the server key is pinned on first connection and later key changes are refused. A NAS account mounts, pins and syncs like the others; ZsSync gives no sharing link or trash for NAS, use the NAS interface for those. Storage figures are shown only if the server reports them.",
         "help_sec_files_title": "Opening, pinning and freeing files",
-        "help_sec_files_body": "Opening a file downloads it into the cache, and your changes upload back. Right-click in the file manager, or use the Files view, to pin it (“Always keep on this device”) so it stays available offline; pinned copies refresh automatically when the cloud copy changes. “Free up space” deletes the local copy; the file in the cloud or on the NAS stays. An un-uploaded change is never deleted: freeing is refused until the upload happens. Status emblems in Nemo and Nautilus: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error or conflict. In Dolphin the right-click ZsSync menu and the sidebar entry work; status emblems do not appear there.",
+        "help_sec_files_body": "Opening a file downloads it into the cache, and your changes upload back. Right-click in the file manager, or use the Files view, to pin it (“Always keep on this device”) so it stays available offline; pinned copies refresh automatically when the cloud copy changes. “Free up space” deletes the local copy; the file in the cloud or on the NAS stays. An un-uploaded change is never deleted: freeing is refused until the upload happens. Status emblems in Nemo and Nautilus: green tick = also on this computer, cloud = cloud only, arrows = syncing, red = error or conflict. In Dolphin the right-click ZsSync menu and the sidebar entry work; status emblems do not appear there. In the Files view, right-click to open, pin, free up space, share, see versions and trash, rename and delete; you can select several items, sort and filter, search the whole account, and drag files in to upload.",
         "help_sec_share_title": "Sharing and revoking",
         "help_sec_share_body": "For Google Drive, OneDrive and Box you can get a sharing link: restricted (invited people only), public view or public edit, or invite someone by e-mail to view or edit. Restricted is the default; a public link is created only if you choose it, and I always ask for confirmation before sending. Whatever the provider does not allow is stated in the dialog. After revoking, the link stops working, but people invited by e-mail may keep access; remove them on the provider's website. ZsSync gives no sharing link for MEGA, NAS or the encrypted folder.",
         "help_sec_crypt_title": "Encrypted folder",
@@ -481,6 +541,65 @@ _APP_TEXT: dict[str, dict[str, str]] = {
         "help_sec_trouble_body": "Connection error: check the internet or network connection and the sign-in details; for NAS also the address, protocol and port. With Google Drive the shared-client limit can cause failures; your own OAuth client avoids that.\nStuck mount: stop it in the Accounts view, then mount again. If an old instance or duplicate mount is running, I offer to stop it at startup.\nLog location: ~/.local/share/zssync/logs/zssync.log, with a separate rclone log per account in the same place. The log contains no secrets.\nIf a file does not upload, check the Activity view and the free space on this computer and in the storage.\nInstall failure mentioning the python3-pyqt6 dependency: the system is too old, an Ubuntu 24.04-based or newer system is required (see System requirements).",
         "help_sec_safety_title": "Safety and privacy",
         "help_sec_safety_body": "No telemetry: your data goes only to the provider or NAS you connected, and the update check to GitHub. Sign-in data is stored in the owner-only config file; passwords in obscured form (hidden, not real encryption), so treat the config file as a secret. The installer never runs a system update.",
+        "set_group_general_desc": "Language, appearance, font size and basic behaviour.",
+        "set_group_space_desc": "How much space the cache may use on this computer.",
+        "set_group_sync_desc": "Automatic mounting, sync and battery saving.",
+        "set_group_safety_desc": "Delete protection and keeping backup versions.",
+        "set_thumbnail_desc": "Preview images in the file manager, without downloading whole files.",
+        "set_group_advanced_desc": "Rarely needed settings, such as exclusion patterns.",
+        "set_advanced_toggle": "Show advanced settings",
+        "wizard_welcome_title": "Welcome to ZsSync",
+        "wizard_welcome_body": "This wizard walks you through connecting a cloud account or your own NAS.\n\n1. Choose the provider.\n2. Sign in on the provider's own page, or enter your NAS details.\n3. Set how much space the cache may use on this computer.\n4. You get a summary at the end.\n\nYour files download only when opened; nothing downloads on its own. You can quit at any time and no half-finished connection remains.",
+        "wizard_provider_desc_drive": "Google Drive: documents and files in Google's cloud. Your own OAuth client is recommended.",
+        "wizard_provider_desc_onedrive": "OneDrive: Microsoft's cloud, sign-in in the browser.",
+        "wizard_provider_desc_mega": "MEGA: e-mail and password, two-factor code supported.",
+        "wizard_provider_desc_box": "Box: sign-in in the browser, on Box's own page.",
+        "wizard_provider_desc_nas": "Own NAS: your own network storage over WebDAV, SMB or SFTP.",
+        "wizard_signin_steps_title": "Sign-in steps",
+        "wizard_signin_steps_oauth": "1. Next opens the provider's sign-in page in your browser.\n2. Sign in there and allow access.\n3. Then come back here; connecting continues on its own. ZsSync never sees your password.",
+        "wizard_signin_steps_mega": "1. Enter your MEGA e-mail address and password.\n2. If you use two-factor sign-in, enter the code too.\n3. Next checks the sign-in.",
+        "wizard_signin_steps_nas": "1. Choose the protocol and enter the NAS address.\n2. Enter the user name and password.\n3. Test connection checks the details without saving anything.",
+        "wizard_space_title": "Space limit on this computer",
+        "wizard_space_body": "The cache may use at most this much space for all your accounts together. Pinned copies count separately. You can change it later in Settings.",
+        "wizard_space_label": "Cache limit (GB):",
+        "wizard_summary_title": "Summary",
+        "wizard_summary_body": "Account: {label}\nProvider: {provider}\nCache limit: {gb} GB\n\nThe folder appears in the file manager sidebar. Files download only when opened; pin what you want available offline with a right-click.",
+        "help_sec_first_title": "First steps for new users",
+        "help_sec_first_body": "1. Start the wizard in the Accounts view and choose the provider.\n2. Sign in on the provider's own page in the browser (for MEGA and NAS, enter the details in the wizard).\n3. After connecting, your folder appears in the file manager sidebar.\n4. Open a file: only then does it download. Browsing downloads nothing.\n5. Pin what you want without internet with a right-click: Always keep on this device.\n6. Set the space limit and theme in Settings.",
+        "help_sec_google_title": "Google Drive step by step",
+        "help_sec_google_body": "1. Choose Google Drive in the wizard.\n2. Making your own OAuth client following the wizard steps is recommended, because Google limits the shared client.\n3. Paste the Client ID and secret; they stay on this computer.\n4. Next opens Google sign-in in the browser. If it warns the app is unverified: Advanced → Continue → Allow. It is your own app.\n5. After allowing access, come back to ZsSync and connecting finishes on its own.",
+        "help_sec_onedrive_title": "OneDrive step by step",
+        "help_sec_onedrive_body": "1. Choose OneDrive in the wizard.\n2. Next opens Microsoft sign-in in the browser.\n3. Sign in and allow access.\n4. If you have several drives, the program asks which one to mount; check the name and e-mail.\n5. The folder then appears in the file manager sidebar.",
+        "help_sec_mega_title": "MEGA step by step",
+        "help_sec_mega_body": "1. Choose MEGA in the wizard.\n2. Enter your e-mail address and password.\n3. If you use two-factor sign-in, enter the code too; codes expire quickly, so use a fresh one.\n4. Next checks the sign-in.\nThe password is stored obscured and the two-factor code as plain text in the owner-only config file, so treat that file like a password.",
+        "help_sec_box_title": "Box step by step",
+        "help_sec_box_body": "1. Choose Box in the wizard.\n2. Next opens Box sign-in in the browser.\n3. Sign in and allow access; ZsSync never sees your password.\n4. The folder then appears in the file manager sidebar.",
+        "help_sec_faq_title": "Common questions and problems",
+        "help_sec_faq_body": "Why does not every file download? That is the point: files download only when opened or pinned, so they use little space.\nThe folder is missing from the sidebar: check in the Accounts view whether it is mounted, and mount it again.\nSign-in expired: reconnect the account with the wizard; your files stay.\nGoogle error about the shared client: make your own OAuth client following the wizard steps.\nA file will not open: check the internet connection and free space.\nThe thumbnail is missing: MEGA and NAS give no provider preview, so there only already downloaded files get one.\nWhere do my changes go? Into the cache when opened, uploaded to the cloud when saved; follow it in the Activity view.",
+        "files_search_account": "Search the whole account…",
+        "files_filter_all": "All items",
+        "files_filter_pinned": "Pinned only",
+        "files_filter_cloud": "Cloud only",
+        "files_filter_folders": "Folders only",
+        "files_filter_files": "Files only",
+        "files_open_item": "Open",
+        "files_preview": "Preview",
+        "files_preview_none": "No preview image for this item. The whole file was not downloaded.",
+        "files_rename": "Rename…",
+        "files_rename_title": "Rename",
+        "files_rename_label": "New name:",
+        "files_delete": "Delete…",
+        "files_delete_confirm": "Really delete? The deletion also happens in the cloud and syncs. Items: {count}",
+        "files_versions_trash": "Trash and earlier versions…",
+        "files_selected_count": "{count} items selected",
+        "files_action_done": "Done: {count} items.",
+        "files_action_failed": "Not every item succeeded: {count} errors. Details in the Activity view and the log.",
+        "files_drop_hint": "Drag files here to upload; drag selected items out to a folder to download.",
+        "files_upload_confirm": "Upload {count} items to: {folder}. Continue?",
+        "files_upload_done": "Uploaded: {count} items.",
+        "files_name_exists": "An item with this name already exists here: {name}. Nothing was overwritten.",
+        "files_invalid_name": "The name cannot be empty and cannot contain a / character.",
+        "files_rename_pinned": "I do not rename a pinned item, because the pinned copy would lose its link. Free up space first, rename, then pin again.",
         "about_license": "Licence: MIT. Created by Zsolt Tari.",
         "about_author": "Created by Zsolt Tari",
         "update_unmount_busy": "A mount could not be stopped before installing the update; an open file or program is probably using it. Close files and programs opened from the cloud folder, then try again. The current version still works unchanged. Try again?",
@@ -1321,6 +1440,60 @@ def battery_pauses_auto(settings, battery: dict) -> bool:
         return False
     return percent < int(getattr(settings, "battery_threshold_percent", 20))
 
+
+class NetworkNotifier:
+    """When a network change is worth a notification (item 75).
+
+    Boot and wake look like a brief outage: the interface comes up
+    seconds after login, so the old code announced "no network"
+    and then "network is back" for nothing. Rules now:
+
+    * no notification inside the grace period after start/wake;
+    * "offline" only after the outage has lasted a while;
+    * "back" only if the offline notification was actually sent.
+
+    Pure and clock-injected, so it is unit-testable. Internal
+    resume work is not gated by this; only the notification is.
+    """
+
+    GRACE_SECONDS = 180.0
+    OFFLINE_SECONDS = 180.0
+
+    def __init__(self, now: float):
+        self._grace_until = now + self.GRACE_SECONDS
+        self._offline_since: float | None = None
+        self._offline_notified = False
+        self._was_online: bool | None = None
+
+    def note_wake(self, now: float):
+        """Wake counts like a fresh start for notification noise."""
+        self._grace_until = max(self._grace_until,
+                                now + self.GRACE_SECONDS)
+        self._offline_since = None
+        self._offline_notified = False
+
+    def update(self, online: bool, now: float) -> str | None:
+        """Return 'offline', 'back' or None for this observation."""
+        if online:
+            self._offline_since = None
+            was_notified = self._offline_notified
+            self._offline_notified = False
+            self._was_online = True
+            if was_notified and now >= self._grace_until:
+                return "back"
+            return None
+        # Offline.
+        if self._offline_since is None:
+            self._offline_since = now
+        self._was_online = False
+        if self._offline_notified:
+            return None
+        if now < self._grace_until:
+            return None
+        if now - self._offline_since < self.OFFLINE_SECONDS:
+            return None
+        self._offline_notified = True
+        return "offline"
 
 def network_online(root: Path | str = "/sys/class/net") -> bool:
     """Any non-loopback interface up with carrier (no ping, no traffic)."""
@@ -2420,7 +2593,11 @@ class SettingsDialog(QDialog):
         outer.addWidget(scroll, 1)
         settings = window.settings
 
-        def group(title_key):
+        def group(title_key, desc_key=None, icon_name=None,
+                  parent_layout=None):
+            # Item 76: every group gets an icon and a one-line
+            # description, so Settings reads as a few clear areas
+            # instead of one long pile of controls.
             box = QGroupBox(t(self.lang, title_key))
             form = QFormLayout(box)
             form.setContentsMargins(14, 18, 14, 12)
@@ -2429,7 +2606,23 @@ class SettingsDialog(QDialog):
             form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
             form.setFieldGrowthPolicy(
                 QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-            layout.addWidget(box)
+            if desc_key:
+                header = QWidget()
+                header_layout = QHBoxLayout(header)
+                header_layout.setContentsMargins(0, 0, 0, 0)
+                header_layout.setSpacing(8)
+                if icon_name:
+                    icon_label = QLabel()
+                    icon = QIcon.fromTheme(icon_name)
+                    if not icon.isNull():
+                        icon_label.setPixmap(icon.pixmap(20, 20))
+                    header_layout.addWidget(icon_label)
+                desc = QLabel(t(self.lang, desc_key))
+                desc.setObjectName("muted")
+                desc.setWordWrap(True)
+                header_layout.addWidget(desc, 1)
+                form.addRow(header)
+            (parent_layout or layout).addWidget(box)
             return form
 
         def hint(form, key):
@@ -2443,7 +2636,8 @@ class SettingsDialog(QDialog):
             return label
 
         # -- General ---------------------------------------------------
-        form = group("set_group_general")
+        form = group("set_group_general", "set_group_general_desc",
+                     "preferences-system")
         self.language = QComboBox()
         self.language.addItem(t(self.lang, "lang_auto"), "auto")
         self.language.addItem(t(self.lang, "lang_hu"), "hu")
@@ -2536,7 +2730,8 @@ class SettingsDialog(QDialog):
         hint(form, "set_hint_pin_auto_refresh")
 
         # -- Space on this computer ------------------------------------
-        form = group("set_group_space")
+        form = group("set_group_space", "set_group_space_desc",
+                     "drive-harddisk")
         self.cache_gb = QDoubleSpinBox(minimum=0.1, maximum=10000, decimals=1)
         self.cache_gb.setValue(settings.cache_max_gb)
         form.addRow(t(self.lang, "set_cache_gb"), self.cache_gb)
@@ -2547,7 +2742,8 @@ class SettingsDialog(QDialog):
         hint(form, "set_hint_cache_age")
 
         # -- Sync and automation ---------------------------------------
-        form = group("set_group_sync")
+        form = group("set_group_sync", "set_group_sync_desc",
+                     "emblem-synchronizing")
         self.poll = QSpinBox(minimum=1, maximum=24 * 60)
         self.poll.setValue(settings.poll_interval_minutes)
         form.addRow(t(self.lang, "set_poll"), self.poll)
@@ -2582,7 +2778,8 @@ class SettingsDialog(QDialog):
         hint(form, "set_hint_bwlimit")
 
         # -- Safety and backups ----------------------------------------
-        form = group("set_group_safety")
+        form = group("set_group_safety", "set_group_safety_desc",
+                     "security-high")
         self.max_delete = QDoubleSpinBox(minimum=1, maximum=100, decimals=0)
         self.max_delete.setValue(float(settings.max_delete_percent))
         form.addRow(t(self.lang, "set_max_delete_percent"), self.max_delete)
@@ -2598,7 +2795,8 @@ class SettingsDialog(QDialog):
         hint(form, "set_hint_backup_age")
 
         # -- Thumbnails (item 14): explicit, user-pressed switch only --
-        form = group("set_thumbnail_title")
+        form = group("set_thumbnail_title", "set_thumbnail_desc",
+                     "image-x-generic")
         self._thumbnail_pref = getattr(window, "_thumbnail_pref", "unknown")
         self.thumbnail_label = QLabel(t(
             self.lang, "set_thumbnail_current",
@@ -2631,8 +2829,21 @@ class SettingsDialog(QDialog):
         form.addRow(self.thumbnailer_check)
         hint(form, "set_thumbnailer_hint")
 
-        # -- Advanced ----------------------------------------------------
-        form = group("set_group_advanced")
+        # -- Advanced (item 76: collapsed until asked for) -------------
+        self.advanced_toggle = QCheckBox(
+            t(self.lang, "set_advanced_toggle"))
+        self.advanced_toggle.setChecked(False)
+        layout.addWidget(self.advanced_toggle)
+        self.advanced_container = QWidget()
+        advanced_layout = QVBoxLayout(self.advanced_container)
+        advanced_layout.setContentsMargins(0, 0, 0, 0)
+        self.advanced_container.setVisible(False)
+        self.advanced_toggle.toggled.connect(
+            self.advanced_container.setVisible)
+        layout.addWidget(self.advanced_container)
+        form = group("set_group_advanced", "set_group_advanced_desc",
+                     "preferences-other",
+                     parent_layout=advanced_layout)
         self.excludes_edit = QPlainTextEdit()
         excludes = getattr(settings, "excludes", None)
         if excludes is None:
@@ -3021,9 +3232,14 @@ def bundled_rclone_version() -> str:
 #: Every text lives in _APP_TEXT in both languages; only real
 #: features are described.
 HELP_SECTIONS = (
+    ("help_sec_first_title", "help_sec_first_body"),
     ("help_sec_start_title", "help_sec_start_body"),
     ("help_sec_requirements_title", "help_sec_requirements_body"),
     ("help_sec_providers_title", "help_sec_providers_body"),
+    ("help_sec_google_title", "help_sec_google_body"),
+    ("help_sec_onedrive_title", "help_sec_onedrive_body"),
+    ("help_sec_mega_title", "help_sec_mega_body"),
+    ("help_sec_box_title", "help_sec_box_body"),
     ("help_sec_nas_title", "help_sec_nas_body"),
     ("help_sec_files_title", "help_sec_files_body"),
     ("help_sec_share_title", "help_sec_share_body"),
@@ -3034,6 +3250,7 @@ HELP_SECTIONS = (
     ("help_sec_update_title", "help_sec_update_body"),
     ("help_sec_sleep_title", "help_sec_sleep_body"),
     ("help_sec_thumbs_title", "help_sec_thumbs_body"),
+    ("help_sec_faq_title", "help_sec_faq_body"),
     ("help_sec_trouble_title", "help_sec_trouble_body"),
     ("help_sec_safety_title", "help_sec_safety_body"),
 )
@@ -3659,12 +3876,17 @@ class ConnectWizard(QWizard):
         self.setButtonText(QWizard.WizardButton.FinishButton, t(self.lang, "btn_finish"))
         self.setButtonText(QWizard.WizardButton.CancelButton, t(self.lang, "btn_cancel"))
 
+        # Item 78: welcome -> provider (with descriptions) ->
+        # sign-in steps -> connect -> space limit -> summary.
+        self.welcome_page = self._build_welcome_page()
         self.provider_page = self._build_provider_page()
         self.credentials_page = self._build_credentials_page()
         self.connect_page = self._build_connect_page()
+        self.space_page = self._build_space_page()
         self.done_page = self._build_done_page()
-        for page in (self.provider_page, self.credentials_page,
-                     self.connect_page, self.done_page):
+        for page in (self.welcome_page, self.provider_page,
+                     self.credentials_page, self.connect_page,
+                     self.space_page, self.done_page):
             self.addPage(page)
         self.currentIdChanged.connect(self._page_changed)
 
@@ -3682,6 +3904,31 @@ class ConnectWizard(QWizard):
         outer.addWidget(scroll, 1)
         return page, layout
 
+    def _build_welcome_page(self) -> _WizardPage:
+        page, layout = self._scrollable_page(
+            t(self.lang, "wizard_welcome_title"))
+        body = QLabel(t(self.lang, "wizard_welcome_body"))
+        body.setWordWrap(True)
+        layout.addWidget(body)
+        layout.addStretch(1)
+        return page
+
+    def _build_space_page(self) -> _WizardPage:
+        page, layout = self._scrollable_page(
+            t(self.lang, "wizard_space_title"))
+        body = QLabel(t(self.lang, "wizard_space_body"))
+        body.setWordWrap(True)
+        layout.addWidget(body)
+        form = QFormLayout()
+        self.space_gb = QDoubleSpinBox(
+            minimum=0.1, maximum=10000, decimals=1)
+        self.space_gb.setValue(
+            float(getattr(self.settings, "cache_max_gb", 20.0)))
+        form.addRow(t(self.lang, "wizard_space_label"), self.space_gb)
+        layout.addLayout(form)
+        layout.addStretch(1)
+        return page
+
     def _build_provider_page(self) -> _WizardPage:
         page, layout = self._scrollable_page(
             t(self.lang, "wizard_provider_title"))
@@ -3691,12 +3938,20 @@ class ConnectWizard(QWizard):
         layout.addWidget(intro)
         layout.addWidget(QLabel(t(self.lang, "provider_label")))
         self.provider_radios: dict[str, QRadioButton] = {}
+        self.provider_desc_labels: dict[str, QLabel] = {}
         for provider in PROVIDER_IDS:
             radio = QRadioButton(provider_label(self.lang, provider))
             radio.toggled.connect(
                 lambda checked, p=provider: self._provider_toggled(p, checked))
             self.provider_radios[provider] = radio
             layout.addWidget(radio)
+            desc = QLabel(t(self.lang,
+                            f"wizard_provider_desc_{provider}"))
+            desc.setObjectName("muted")
+            desc.setWordWrap(True)
+            desc.setContentsMargins(24, 0, 0, 6)
+            self.provider_desc_labels[provider] = desc
+            layout.addWidget(desc)
         self.provider_radios["drive"].setChecked(True)
         form = QFormLayout()
         self.label_edit = QLineEdit(provider_label(self.lang, "drive"))
@@ -3712,6 +3967,14 @@ class ConnectWizard(QWizard):
     def _build_credentials_page(self) -> _WizardPage:
         page, layout = self._scrollable_page(
             t(self.lang, "wizard_credentials_title"))
+        steps_title = QLabel(t(self.lang, "wizard_signin_steps_title"))
+        font = steps_title.font()
+        font.setBold(True)
+        steps_title.setFont(font)
+        layout.addWidget(steps_title)
+        self.signin_steps = QLabel()
+        self.signin_steps.setWordWrap(True)
+        layout.addWidget(self.signin_steps)
 
         self.oauth_group = QGroupBox()
         oauth_layout = QVBoxLayout(self.oauth_group)
@@ -3861,7 +4124,7 @@ class ConnectWizard(QWizard):
 
     def _build_done_page(self) -> _WizardPage:
         page, layout = self._scrollable_page(
-            t(self.lang, "wizard_done_title"))
+            t(self.lang, "wizard_summary_title"))
         self.done_label = QLabel(t(self.lang, "wizard_done"))
         self.done_label.setWordWrap(True)
         layout.addWidget(self.done_label)
@@ -3889,6 +4152,17 @@ class ConnectWizard(QWizard):
             self._refresh_credentials_page()
         elif page is self.connect_page and not self._connect_started:
             self._start_connect()
+        elif page is self.done_page:
+            self._refresh_summary()
+
+    def _refresh_summary(self):
+        label = self.label_edit.text().strip() or provider_label(
+            self.lang, self.selected_provider())
+        self.done_label.setText(t(
+            self.lang, "wizard_summary_body", label=label,
+            provider=provider_label(self.lang,
+                                    self.selected_provider()),
+            gb=f"{self.space_gb.value():g}"))
 
     def _refresh_client_mode(self, _text=None):
         own = bool(self.client_id.text().strip()
@@ -3899,6 +4173,11 @@ class ConnectWizard(QWizard):
 
     def _refresh_credentials_page(self):
         provider = self.selected_provider()
+        steps_key = ("wizard_signin_steps_mega" if provider == "mega"
+                     else "wizard_signin_steps_nas"
+                     if provider == "nas"
+                     else "wizard_signin_steps_oauth")
+        self.signin_steps.setText(t(self.lang, steps_key))
         is_mega = provider == "mega"
         is_nas = provider == "nas"
         self.mega_group.setVisible(is_mega)
@@ -4185,7 +4464,8 @@ class ConnectWizard(QWizard):
         self._clear_secrets()
         try:
             updated = core.update_settings(
-                self.paths, self.settings, wizard_done=True)
+                self.paths, self.settings, wizard_done=True,
+                cache_max_gb=float(self.space_gb.value()))
             self.settings = updated
             if self.window is not None:
                 self.window.settings = updated
@@ -4421,6 +4701,180 @@ class _SleepBridge(QObject):
     prepare = pyqtSignal(bool)
 
 
+# ---------------------------------------------------------------------------
+# Files view helpers (item 79). Pure where possible: name validation,
+# breadcrumb parts, filter matching and the account-wide metadata
+# search never download a file.
+# ---------------------------------------------------------------------------
+
+def validate_new_name(name: str) -> bool:
+    name = str(name or "").strip()
+    return bool(name) and "/" not in name and name not in (".", "..")
+
+
+def breadcrumb_parts(rel: str) -> list[tuple[str, str]]:
+    """[(label, relpath)] from root to the current folder."""
+    parts = [("", "")]
+    current = ""
+    for piece in str(rel or "").split("/"):
+        if not piece:
+            continue
+        current = f"{current}/{piece}" if current else piece
+        parts.append((piece, current))
+    return parts
+
+
+def files_row_matches(row, filter_mode: str) -> bool:
+    """row: (name, rel, is_dir, size, mtime, cached, pinned)."""
+    is_dir = bool(row[2])
+    cached = bool(row[5]) if len(row) > 5 else False
+    pinned = bool(row[6]) if len(row) > 6 else False
+    if filter_mode == "pinned":
+        return pinned
+    if filter_mode == "cloud":
+        return not is_dir and not cached and not pinned
+    if filter_mode == "folders":
+        return is_dir
+    if filter_mode == "files":
+        return not is_dir
+    return True
+
+
+def search_account_rows(root: Path, needle: str, pins=(),
+                        cached_check=None, limit: int = 1000,
+                        max_entries: int = 20000) -> list:
+    """Account-wide name search over mount metadata only.
+
+    Walks directory listings (names/sizes/dates); opening or
+    reading a file never happens here, so nothing downloads.
+    Bounded entries/results keep a huge account responsive.
+    """
+    needle = str(needle or "").casefold()
+    if not needle:
+        return []
+    rows = []
+    seen = 0
+    stack = [(Path(root), "")]
+    while stack and len(rows) < limit and seen < max_entries:
+        base, rel = stack.pop()
+        try:
+            entries = sorted(base.iterdir(),
+                             key=lambda e: e.name.casefold())
+        except OSError:
+            continue
+        for entry in entries:
+            seen += 1
+            if seen > max_entries or len(rows) >= limit:
+                break
+            if entry.is_symlink():
+                continue
+            try:
+                is_dir = entry.is_dir()
+                stat = entry.stat()
+            except OSError:
+                continue
+            entry_rel = f"{rel}/{entry.name}" if rel else entry.name
+            if is_dir:
+                stack.append((entry, entry_rel))
+            if needle in entry.name.casefold():
+                cached = False
+                if not is_dir and cached_check is not None:
+                    try:
+                        cached = bool(cached_check(
+                            entry_rel, stat.st_size))
+                    except Exception:
+                        cached = False
+                pinned = any(entry_rel == pin or
+                             entry_rel.startswith(pin + "/")
+                             for pin in pins)
+                rows.append((entry.name, entry_rel, is_dir,
+                             stat.st_size, stat.st_mtime, cached,
+                             pinned))
+    rows.sort(key=lambda r: (not r[2], r[1].casefold()))
+    return rows
+
+
+class FilesTreeItem(QTreeWidgetItem):
+    """Sorts size/date numerically, folders first by name."""
+
+    def __lt__(self, other):
+        tree = self.treeWidget()
+        column = tree.sortColumn() if tree is not None else 0
+        if column in (2, 3):
+            mine = self.data(0, Qt.ItemDataRole.UserRole + column)
+            theirs = other.data(0, Qt.ItemDataRole.UserRole + column)
+            return (mine or 0) < (theirs or 0)
+        if column == 0:
+            mine_dir = bool(self.data(0, Qt.ItemDataRole.UserRole + 1))
+            theirs_dir = bool(
+                other.data(0, Qt.ItemDataRole.UserRole + 1))
+            if mine_dir != theirs_dir:
+                return mine_dir
+        return self.text(column).casefold() < other.text(
+            column).casefold()
+
+
+class FilesTreeWidget(QTreeWidget):
+    """Drag out = explicit download copy; drop in = upload.
+
+    ``drop_callback(paths)`` receives local paths dropped onto the
+    view. Dragging selected items out offers their mount paths as
+    URLs, so the receiving file manager copies them (that copy is
+    the explicit user action that may download).
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.drop_callback = None
+        self.mount_root = None
+        self.setAcceptDrops(True)
+        self.setDragEnabled(True)
+        self.setDragDropMode(
+            QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)
+
+    def mimeData(self, items):  # noqa: N802 - Qt override
+        mime = QMimeData()
+        urls = []
+        if self.mount_root is not None:
+            for item in items:
+                rel = item.data(0, Qt.ItemDataRole.UserRole)
+                if rel:
+                    urls.append(QUrl.fromLocalFile(
+                        str(Path(self.mount_root) / rel)))
+        if urls:
+            mime.setUrls(urls)
+        return mime
+
+    def dragEnterEvent(self, event):  # noqa: N802 - Qt override
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event):  # noqa: N802 - Qt override
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event):  # noqa: N802 - Qt override
+        paths = [url.toLocalFile() for url in event.mimeData().urls()
+                 if url.isLocalFile() and url.toLocalFile()]
+        # Dropping our own mount paths back onto the view is not
+        # an upload.
+        if self.mount_root is not None:
+            root = str(Path(self.mount_root))
+            paths = [path for path in paths
+                     if not (path == root
+                             or path.startswith(root + "/"))]
+        if paths and self.drop_callback is not None:
+            event.acceptProposedAction()
+            self.drop_callback(paths)
+            return
+        event.ignore()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, paths: core.Paths, settings: core.Settings,
                  manager=None, account_manager=None, sync_store=None,
@@ -4467,6 +4921,7 @@ class MainWindow(QMainWindow):
         self._battery_paused = False
         self._battery: dict = {}
         self._network_was_online: bool | None = None
+        self._network_notifier = NetworkNotifier(time.monotonic())
         self._last_wall = time.time()
         self._last_mono = time.monotonic()
         self._interrupted_offered = False
@@ -5139,23 +5594,77 @@ class MainWindow(QMainWindow):
         self.files_up_btn.clicked.connect(self._files_up)
         self.files_home_btn = QPushButton()
         self.files_home_btn.clicked.connect(self._files_home)
+        # Item 79: clickable breadcrumb instead of a plain path.
+        self.files_breadcrumb = QWidget()
+        self.files_breadcrumb_layout = QHBoxLayout(
+            self.files_breadcrumb)
+        self.files_breadcrumb_layout.setContentsMargins(0, 0, 0, 0)
+        self.files_breadcrumb_layout.setSpacing(2)
         self.files_path_label = QLabel()
-        self.files_path_label.setWordWrap(True)
+        self.files_path_label.setVisible(False)
         self.files_search = QLineEdit()
-        self.files_search.textChanged.connect(self._files_filter)
+        self.files_search.setClearButtonEnabled(True)
+        self._files_search_timer = QTimer(self)
+        self._files_search_timer.setSingleShot(True)
+        self._files_search_timer.setInterval(400)
+        self._files_search_timer.timeout.connect(
+            self._files_search_changed)
+        self.files_search.textChanged.connect(
+            lambda _text: self._files_search_timer.start())
+        self.files_filter_combo = QComboBox()
+        for mode, key in (("all", "files_filter_all"),
+                          ("pinned", "files_filter_pinned"),
+                          ("cloud", "files_filter_cloud"),
+                          ("folders", "files_filter_folders"),
+                          ("files", "files_filter_files")):
+            self.files_filter_combo.addItem(t(self.lang, key), mode)
+        self.files_filter_combo.currentIndexChanged.connect(
+            lambda *_: self._files_filter(self.files_search.text()))
         nav.addWidget(self.files_up_btn)
         nav.addWidget(self.files_home_btn)
-        nav.addWidget(self.files_path_label, 1)
+        nav.addWidget(self.files_breadcrumb, 1)
+        nav.addWidget(self.files_filter_combo)
         nav.addWidget(self.files_search, 1)
         layout.addLayout(nav)
-        self.files_tree = QTreeWidget()
+        body = QHBoxLayout()
+        self.files_tree = FilesTreeWidget()
         self.files_tree.setColumnCount(4)
         self.files_tree.setRootIsDecorated(False)
         self.files_tree.setAlternatingRowColors(True)
         self.files_tree.setSortingEnabled(True)
         self.files_tree.setIconSize(QSize(32, 32))
+        self.files_tree.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.files_tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.files_tree.customContextMenuRequested.connect(
+            self._files_context_menu)
         self.files_tree.itemDoubleClicked.connect(self._files_activated)
-        layout.addWidget(self.files_tree, 1)
+        self.files_tree.itemSelectionChanged.connect(
+            self._files_selection_changed)
+        self.files_tree.drop_callback = self._files_drop_upload
+        body.addWidget(self.files_tree, 1)
+        # Preview pane: provider/local thumbnail only, never a
+        # whole-file download for looking at the list.
+        self.files_preview_widget = QWidget()
+        preview_box = QVBoxLayout(self.files_preview_widget)
+        self.files_preview_widget.setVisible(False)
+        self.files_preview_label = QLabel()
+        self.files_preview_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter)
+        self.files_preview_label.setMinimumSize(180, 180)
+        self.files_preview_label.setWordWrap(True)
+        self.files_preview_info = QLabel()
+        self.files_preview_info.setWordWrap(True)
+        preview_box.addWidget(self.files_preview_label)
+        preview_box.addWidget(self.files_preview_info)
+        preview_box.addStretch(1)
+        body.addWidget(self.files_preview_widget)
+        layout.addLayout(body, 1)
+        self.files_drop_hint = QLabel()
+        self.files_drop_hint.setObjectName("muted")
+        self.files_drop_hint.setWordWrap(True)
+        layout.addWidget(self.files_drop_hint)
         # Backwards-compatible alias (older code/tests).
         self.files_list = self.files_tree
         self.files_status_label = QLabel()
@@ -5180,6 +5689,7 @@ class MainWindow(QMainWindow):
         self._files_worker_running = False
         self._files_rel = ""          # current folder inside account
         self._files_rows: list = []
+        self._files_search_mode = False
         return tab
 
     def _files_account(self):
@@ -5200,11 +5710,103 @@ class MainWindow(QMainWindow):
         self._refresh_files_tab(feedback=True)
 
     def _files_filter(self, text: str):
-        needle = (text or "").casefold()
+        # In account-search mode the rows already match the text;
+        # only the state filter applies on top.
+        needle = "" if self._files_search_mode else (text or "").casefold()
+        mode = "all"
+        if hasattr(self, "files_filter_combo"):
+            mode = self.files_filter_combo.currentData() or "all"
+        rows_by_rel = {row[1]: row for row in self._files_rows}
         for i in range(self.files_tree.topLevelItemCount()):
             item = self.files_tree.topLevelItem(i)
-            item.setHidden(bool(needle)
-                           and needle not in item.text(0).casefold())
+            rel = item.data(0, Qt.ItemDataRole.UserRole)
+            row = rows_by_rel.get(rel)
+            hide = bool(needle) and needle not in item.text(0).casefold()
+            if row is not None and not files_row_matches(row, mode):
+                hide = True
+            item.setHidden(hide)
+
+    def _files_search_changed(self):
+        text = self.files_search.text().strip()
+        if text:
+            self._files_search_mode = True
+            self._refresh_files_tab(feedback=True)
+        elif self._files_search_mode:
+            self._files_search_mode = False
+            self._refresh_files_tab(feedback=True)
+        else:
+            self._files_filter(text)
+
+    def _files_breadcrumb_rebuild(self):
+        while self.files_breadcrumb_layout.count():
+            child = self.files_breadcrumb_layout.takeAt(0)
+            widget = child.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for label, rel in breadcrumb_parts(self._files_rel):
+            btn = QPushButton(
+                label or t(self.lang, "files_path_root"))
+            btn.setFlat(True)
+            btn.clicked.connect(
+                lambda _checked=False, r=rel: self._files_goto(r))
+            self.files_breadcrumb_layout.addWidget(btn)
+            sep = QLabel("›")
+            self.files_breadcrumb_layout.addWidget(sep)
+        self.files_path_label.setText(
+            self._files_rel or t(self.lang, "files_path_root"))
+
+    def _files_goto(self, rel: str):
+        self._files_rel = rel
+        self._files_search_mode = False
+        self.files_search.clear()
+        self._refresh_files_tab(feedback=True)
+
+    def _files_selected_rows(self) -> list:
+        rows_by_rel = {row[1]: row for row in self._files_rows}
+        rows = []
+        for item in self.files_tree.selectedItems():
+            rel = item.data(0, Qt.ItemDataRole.UserRole)
+            if rel and rel in rows_by_rel:
+                rows.append(rows_by_rel[rel])
+        return rows
+
+    def _files_selection_changed(self):
+        rows = self._files_selected_rows()
+        if len(rows) > 1:
+            self.files_status_label.setText(t(
+                self.lang, "files_selected_count", count=len(rows)))
+        self._files_update_preview(rows[0] if rows else None)
+
+    def _files_update_preview(self, row):
+        if row is None:
+            self.files_preview_widget.setVisible(False)
+            self.files_preview_label.clear()
+            self.files_preview_info.clear()
+            return
+        self.files_preview_widget.setVisible(True)
+        name, rel, is_dir, size, mtime = row[:5]
+        info = [rel]
+        if not is_dir:
+            info.append(core.human_size(size))
+        info.append(format_ts(mtime))
+        self.files_preview_info.setText("\n".join(info))
+        pixmap = QPixmap()
+        acc = self._files_account()
+        data = None
+        if acc is not None and not is_dir:
+            try:
+                data = custom_icon_bytes(self.paths, acc, rel) \
+                    or local_preview_bytes(self.paths, acc, row)
+            except Exception:
+                data = None
+        if data and pixmap.loadFromData(data):
+            self.files_preview_label.setPixmap(pixmap.scaled(
+                220, 220, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        else:
+            self.files_preview_label.setPixmap(QPixmap())
+            self.files_preview_label.setText(
+                t(self.lang, "files_preview_none"))
 
     def _files_activated(self, item, _column=0):
         rel = item.data(0, Qt.ItemDataRole.UserRole)
@@ -5292,8 +5894,9 @@ class MainWindow(QMainWindow):
         self.files_sync_btn.setEnabled(acc is not None)
         self.files_open_btn.setEnabled(acc is not None)
         self.files_up_btn.setEnabled(bool(self._files_rel))
-        self.files_path_label.setText(
-            self._files_rel or t(self.lang, "files_path_root"))
+        self._files_breadcrumb_rebuild()
+        self.files_tree.mount_root = (
+            account_mount_path(acc) if acc is not None else None)
         if acc is None:
             self._files_show_message(t(self.lang, "accounts_empty"))
             return
@@ -5316,8 +5919,27 @@ class MainWindow(QMainWindow):
         root = account_mount_path(acc)
         rel = self._files_rel
         paths = self.paths
+        search_text = (self.files_search.text().strip()
+                       if self._files_search_mode else "")
 
         def job():
+            if search_text:
+                pins = []
+                if sync_mod is not None:
+                    try:
+                        pins = sync_mod.PinStore(paths).pins(acc.id)
+                    except Exception:
+                        pins = []
+
+                def cached_check(entry_rel, size):
+                    if sync_mod is None:
+                        return False
+                    return bool(sync_mod.is_cached(
+                        paths, acc, entry_rel, expected_size=size))
+
+                return search_account_rows(
+                    root, search_text, pins=pins,
+                    cached_check=cached_check)
             rows = []
             base = root / rel if rel else root
             try:
@@ -5385,11 +6007,16 @@ class MainWindow(QMainWindow):
                 else:
                     state = t(self.lang, "files_state_cloud")
                 size_text = "" if is_dir else core.human_size(size)
-                item = QTreeWidgetItem(
-                    [name, state, size_text, format_ts(mtime)])
+                display = entry_rel if self._files_search_mode else name
+                item = FilesTreeItem(
+                    [display, state, size_text, format_ts(mtime)])
                 item.setIcon(0, folder_icon if is_dir else file_icon)
+                item.setToolTip(0, entry_rel)
                 item.setData(0, Qt.ItemDataRole.UserRole, entry_rel)
                 item.setData(0, Qt.ItemDataRole.UserRole + 1, is_dir)
+                item.setData(0, Qt.ItemDataRole.UserRole + 2,
+                             0 if is_dir else size)
+                item.setData(0, Qt.ItemDataRole.UserRole + 3, mtime)
                 item.setTextAlignment(
                     2, Qt.AlignmentFlag.AlignRight
                     | Qt.AlignmentFlag.AlignVCenter)
@@ -5498,6 +6125,237 @@ class MainWindow(QMainWindow):
         worker.failed.connect(
             lambda k, f: self._workers.remove(worker))
         worker.start()
+
+    # -- Files view actions (item 79) --------------------------------------
+    def _files_context_menu(self, pos):
+        acc = self._files_account()
+        if acc is None:
+            return
+        item = self.files_tree.itemAt(pos)
+        if item is not None and not item.isSelected():
+            self.files_tree.clearSelection()
+            item.setSelected(True)
+        rows = self._files_selected_rows()
+        if not rows:
+            return
+        single = len(rows) == 1
+        menu = QMenu(self)
+        actions = {}
+        def add(key, text_key, enabled=True):
+            action = menu.addAction(t(self.lang, text_key))
+            action.setEnabled(enabled)
+            actions[key] = action
+            return action
+        add("open", "files_open_item", single)
+        add("preview", "files_preview", single)
+        menu.addSeparator()
+        add("pin", "btn_pin")
+        add("free", "btn_free_space")
+        menu.addSeparator()
+        add("share", "btn_share_link", single)
+        add("unshare", "btn_unshare", single)
+        add("versions", "files_versions_trash", single)
+        menu.addSeparator()
+        add("rename", "files_rename", single)
+        add("delete", "files_delete")
+        chosen = menu.exec(self.files_tree.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        for key, action in actions.items():
+            if chosen is action:
+                self._files_action(key, acc, rows)
+                return
+
+    def _files_action(self, key, acc, rows):
+        if key == "open" and rows:
+            rel, is_dir = rows[0][1], rows[0][2]
+            if is_dir:
+                self._files_goto(rel)
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(
+                    str(account_mount_path(acc) / rel)))
+        elif key == "preview" and rows:
+            self._files_update_preview(rows[0])
+        elif key in ("pin", "free"):
+            self._files_pin_free(key, acc, rows)
+        elif key == "share" and rows:
+            self._share_selected(relpath=rows[0][1], acc=acc)
+        elif key == "unshare" and rows:
+            self._unshare_selected(relpath=rows[0][1], acc=acc)
+        elif key == "versions" and rows:
+            if trash_mod is None or not trash_mod.supported(
+                    acc.provider):
+                self._show_web_trash(acc)
+                return
+            dialog = TrashVersionsDialog(self, acc)
+            if not rows[0][2]:
+                dialog.version_path.setText(rows[0][1])
+                dialog.tabs.setCurrentIndex(1)
+                dialog._load_versions()
+            dialog.exec()
+            self._refresh_files_tab()
+        elif key == "rename" and rows:
+            self._files_rename(acc, rows[0])
+        elif key == "delete" and rows:
+            self._files_delete(acc, rows)
+
+    def _files_pin_free(self, key, acc, rows):
+        if sync_mod is None or self.account_manager is None:
+            self.show_error("err_generic", {})
+            return
+        mgr = self.account_manager
+        rels = [row[1] for row in rows]
+
+        def job():
+            done, failed = 0, 0
+            for rel in rels:
+                try:
+                    if key == "pin":
+                        sync_mod.pin_path(mgr, acc, rel)
+                    else:
+                        sync_mod.free_space(mgr, acc, rel)
+                    done += 1
+                except Exception:
+                    log.exception("files %s failed", key)
+                    failed += 1
+            return done, failed
+
+        def done(result):
+            done_count, failed = result
+            if failed:
+                self.files_status_label.setText(t(
+                    self.lang, "files_action_failed", count=failed))
+            else:
+                self.files_status_label.setText(t(
+                    self.lang, "files_action_done", count=done_count))
+            self._refresh_files_tab()
+            self._refresh_emblems_async(acc)
+
+        self._run_worker(job, on_done=done,
+                         busy_key=f"account-{acc.id}")
+
+    def _files_rename(self, acc, row):
+        rel = row[1]
+        if row[6] if len(row) > 6 else False:
+            QMessageBox.warning(
+                self, t(self.lang, "files_rename_title"),
+                t(self.lang, "files_rename_pinned"))
+            return
+        new_name, ok = QInputDialog.getText(
+            self, t(self.lang, "files_rename_title"),
+            t(self.lang, "files_rename_label"), text=row[0])
+        if not ok:
+            return
+        new_name = new_name.strip()
+        if not validate_new_name(new_name):
+            QMessageBox.warning(
+                self, t(self.lang, "files_rename_title"),
+                t(self.lang, "files_invalid_name"))
+            return
+        if new_name == row[0]:
+            return
+        root = account_mount_path(acc)
+        source = root / rel
+        target = source.parent / new_name
+        if target.exists() or target.is_symlink():
+            QMessageBox.warning(
+                self, t(self.lang, "files_rename_title"),
+                t(self.lang, "files_name_exists", name=new_name))
+            return
+
+        def job():
+            source.rename(target)
+            return True
+
+        def done(_result):
+            self._refresh_files_tab(feedback=True)
+
+        self._run_worker(job, on_done=done,
+                         busy_key=f"account-{acc.id}")
+
+    def _files_delete(self, acc, rows):
+        answer = ask_yes_no(
+            self, t(self.lang, "files_delete"),
+            t(self.lang, "files_delete_confirm", count=len(rows)),
+            default_no=True)
+        if not answer:
+            return
+        root = account_mount_path(acc)
+        targets = [(root / row[1], row[2]) for row in rows]
+
+        def job():
+            done, failed = 0, 0
+            for target, is_dir in targets:
+                try:
+                    if is_dir:
+                        shutil.rmtree(target)
+                    else:
+                        target.unlink()
+                    done += 1
+                except OSError:
+                    log.exception("files delete failed")
+                    failed += 1
+            return done, failed
+
+        def done(result):
+            done_count, failed = result
+            if failed:
+                self.files_status_label.setText(t(
+                    self.lang, "files_action_failed", count=failed))
+            else:
+                self.files_status_label.setText(t(
+                    self.lang, "files_action_done", count=done_count))
+            self._refresh_files_tab()
+
+        self._run_worker(job, on_done=done,
+                         busy_key=f"account-{acc.id}")
+
+    def _files_drop_upload(self, paths):
+        """Explicit drag-in upload into the current folder."""
+        acc = self._files_account()
+        if acc is None or not paths:
+            return
+        folder = self._files_rel or t(self.lang, "files_path_root")
+        answer = ask_yes_no(
+            self, "ZsSync",
+            t(self.lang, "files_upload_confirm",
+              count=len(paths), folder=folder))
+        if not answer:
+            return
+        root = account_mount_path(acc)
+        dest_dir = root / self._files_rel if self._files_rel else root
+        sources = [Path(path) for path in paths]
+
+        def job():
+            done, failed = 0, 0
+            for source in sources:
+                target = dest_dir / source.name
+                try:
+                    if target.exists() or target.is_symlink():
+                        failed += 1
+                        continue
+                    if source.is_dir():
+                        shutil.copytree(source, target)
+                    else:
+                        shutil.copy2(source, target)
+                    done += 1
+                except OSError:
+                    log.exception("files upload failed")
+                    failed += 1
+            return done, failed
+
+        def done(result):
+            done_count, failed = result
+            if failed:
+                self.files_status_label.setText(t(
+                    self.lang, "files_action_failed", count=failed))
+            else:
+                self.files_status_label.setText(t(
+                    self.lang, "files_upload_done", count=done_count))
+            self._refresh_files_tab()
+
+        self._run_worker(job, on_done=done,
+                         busy_key=f"account-{acc.id}")
 
     def _files_open_folder(self):
         acc = self._files_account()
@@ -5658,7 +6516,14 @@ class MainWindow(QMainWindow):
         self.files_open_btn.setText(t(lang, "btn_open_in_files"))
         self.files_up_btn.setText(t(lang, "files_up"))
         self.files_home_btn.setText(t(lang, "files_home"))
-        self.files_search.setPlaceholderText(t(lang, "files_search"))
+        self.files_search.setPlaceholderText(
+            t(lang, "files_search_account"))
+        self.files_drop_hint.setText(t(lang, "files_drop_hint"))
+        for index, key in enumerate((
+                "files_filter_all", "files_filter_pinned",
+                "files_filter_cloud", "files_filter_folders",
+                "files_filter_files")):
+            self.files_filter_combo.setItemText(index, t(lang, key))
         self._files_set_headers()
         self.activity_tabs.setTabText(0, t(lang, "tab_activity"))
         self.activity_tabs.setTabText(1, t(lang, "tab_conflicts"))
@@ -6986,15 +7851,16 @@ class MainWindow(QMainWindow):
                 t(self.lang, "share_root_confirm"), default_no=True)
         return True
 
-    def _share_selected(self):
-        acc = self._selected_account()
+    def _share_selected(self, relpath=None, acc=None):
+        acc = acc or self._selected_account()
         if acc is None or self.account_manager is None:
             return
-        picker = SharePickerDialog(self, acc, revoke=False)
-        if picker.exec() != QDialog.DialogCode.Accepted \
-                or picker.selected_relpath is None:
-            return
-        relpath = picker.selected_relpath
+        if relpath is None:
+            picker = SharePickerDialog(self, acc, revoke=False)
+            if picker.exec() != QDialog.DialogCode.Accepted \
+                    or picker.selected_relpath is None:
+                return
+            relpath = picker.selected_relpath
         options = ShareOptionsDialog(self, acc, relpath)
         if options.exec() != QDialog.DialogCode.Accepted:
             return
@@ -7079,15 +7945,16 @@ class MainWindow(QMainWindow):
                                                 root_confirmed=True),
                          on_done=done, busy_key=f"account-{acc.id}")
 
-    def _unshare_selected(self):
-        acc = self._selected_account()
+    def _unshare_selected(self, relpath=None, acc=None):
+        acc = acc or self._selected_account()
         if acc is None or self.account_manager is None:
             return
-        picker = SharePickerDialog(self, acc, revoke=True)
-        if picker.exec() != QDialog.DialogCode.Accepted \
-                or picker.selected_relpath is None:
-            return
-        relpath = picker.selected_relpath
+        if relpath is None:
+            picker = SharePickerDialog(self, acc, revoke=True)
+            if picker.exec() != QDialog.DialogCode.Accepted \
+                    or picker.selected_relpath is None:
+                return
+            relpath = picker.selected_relpath
         shown = relpath or t(self.lang, "share_root_label")
         answer = ask_yes_no(
             self, t(self.lang, "btn_unshare"),
@@ -8155,17 +9022,25 @@ class MainWindow(QMainWindow):
             self._auto_mount_done = False
         self._battery_paused = paused
         online = network_online()
-        if self._network_was_online is False and online:
+        # Item 75: notify only when it means something. Boot/wake
+        # grace, sustained outage only, and "back" only after a
+        # real offline notification. Resume work below is not
+        # gated by the notification decision.
+        if woke and not initial:
+            self._network_notifier.note_wake(now_mono)
+        notice = self._network_notifier.update(online, now_mono)
+        if notice == "back":
             self.notify("ZsSync", t(self.lang, "info_network_back"))
+        elif notice == "offline" and not initial:
+            self.notify(t(self.lang, "notify_error_title"),
+                        t(self.lang, "warn_network_offline"))
+        if self._network_was_online is False and online:
             self._auto_mount_done = False
             # Network return: clear network-error backoff so work
             # resumes promptly, still one folder at a time.
             for folder_id in list(self._auto_next_retry):
                 self._auto_next_retry[folder_id] = min(
                     self._auto_next_retry[folder_id], time.time() + 30)
-        elif self._network_was_online and not online and not initial:
-            self.notify(t(self.lang, "notify_error_title"),
-                        t(self.lang, "warn_network_offline"))
         self._network_was_online = online
         if woke and not initial:
             self._refresh_states_async()

@@ -217,8 +217,17 @@ class TestFilesTabUi(unittest.TestCase):
                 self.assertIn("táblázat.xlsx", names)
                 self.assertIn("Frissítve",
                               window.files_status_label.text())
-                # Search filters without downloading anything.
+                # Account-wide search (1.4.0, debounced) filters
+                # without downloading anything.
                 window.files_search.setText("fotó")
+                window._files_search_timer.stop()
+                window._files_search_changed()
+                for _ in range(100):
+                    self.app.processEvents()
+                    if not window._files_worker_running:
+                        break
+                    import time
+                    time.sleep(0.02)
                 visible = [window.files_tree.topLevelItem(i).text(0)
                            for i in range(
                                window.files_tree.topLevelItemCount())

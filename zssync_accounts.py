@@ -1742,16 +1742,22 @@ class AccountManager:
                         runner_timeout: float | None = None,
                         lazy_fallback: bool = False,
                         retries: int = 3) -> None:
-        """Unmount with retries (item 70).
+        """Unmount with retries (items 70 and 80).
 
         A busy mount (open file, file manager still listing it)
         used to fail the whole update install on the first
-        fusermount rc=1, with only a generic message. Now the
-        graceful unmount is retried a few times inside the caller's
-        time budget, the fusermount reason is logged (redacted),
-        and the lazy detach stays a fallback for the callers that
-        allow it (sleep, forced stop) -- never a silent first step,
-        because detaching under an open document can lose writes.
+        fusermount rc=1, with only a generic message. The graceful
+        unmount is retried for the caller's whole time budget --
+        item 80: three quick attempts followed by passive polling
+        failed live although nothing was using the mount and a
+        manual fusermount succeeded at once, because a holder
+        releasing the mount seconds later was never retried. The
+        fusermount reason is logged (redacted), our own cwd inside
+        the mount is released first, and the lazy detach stays a
+        fallback for the callers that allow it (sleep, forced
+        stop) -- never a silent first step, because detaching
+        under an open document can lose writes. ``retries`` is kept
+        for call compatibility; it no longer caps the attempts.
         """
         account = self._get(account_id)
         if not self.is_mounted_account(account):
@@ -1763,90 +1769,42 @@ class AccountManager:
                     pass
             return
         fusermount = self.fusermount_bin()
-        deadline = time.monotonic() + max(0.05, float(wait_seconds))
-        first_timeout = 30.0 if runner_timeout is None else max(
-            0.05, float(runner_timeout))
-        res = None
-        attempts = max(1, int(retries or 1))
-        for attempt in range(1, attempts + 1):
-            if not self.is_mounted_account(account):
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.05:
-                break
-            try:
-                res = self.runner(
-                    core.build_unmount_command(
-                        fusermount, account.mount_path),
-                    timeout=min(first_timeout,
-                                max(0.05, remaining * 0.7)))
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                res = None
-                self.logger.warning(
-                    "unmount %s graceful attempt %d/%d failed: %s",
-                    account_id, attempt, attempts,
-                    type(exc).__name__)
-            if res is not None and res.returncode != 0:
-                reason = core.redact(
-                    (getattr(res, "stderr", "") or "").strip())[:300]
-                self.logger.warning(
-                    "unmount %s graceful attempt %d/%d rc=%s: %s",
-                    account_id, attempt, attempts, res.returncode,
-                    reason or "no fusermount message")
-            if not self.is_mounted_account(account):
-                break
-            if attempt < attempts:
-                # Give the holder (editor, file manager) a moment
-                # to release the mount before trying again.
-                time.sleep(min(1.0, max(
-                    0.05, (deadline - time.monotonic()) / 4)))
-        if self.is_mounted_account(account) and (force or lazy_fallback):
-            remaining = deadline - time.monotonic()
-            if remaining > 0.05:
+        res, attempts, deadline = core.unmount_with_retries(
+            runner=self.runner, fusermount=fusermount,
+            mount_point=account.mount_path,
+            is_mounted_fn=lambda: self.is_mounted_account(account),
+            wait_seconds=wait_seconds,
+            runner_timeout=runner_timeout,
+            lazy_allowed=bool(force or lazy_fallback),
+            logger=self.logger, label=f"unmount {account_id}")
+        if not self.is_mounted_account(account):
+            proc = self._mount_procs.pop(account.id, None)
+            core.kill_process_group(
+                proc, grace_seconds=max(
+                    0.05, min(2.0, deadline - time.monotonic())))
+            if not keep_remembered:
                 try:
-                    res = self.runner(core.build_unmount_command(
-                        fusermount, account.mount_path, lazy=True),
-                        timeout=max(0.05, remaining * 0.7))
-                    if res is not None and res.returncode != 0:
-                        reason = core.redact(
-                            (getattr(res, "stderr", "") or "")
-                            .strip())[:300]
-                        self.logger.warning(
-                            "unmount %s lazy attempt rc=%s: %s",
-                            account_id, res.returncode,
-                            reason or "no fusermount message")
-                except (OSError, subprocess.TimeoutExpired) as exc:
-                    self.logger.warning(
-                        "unmount %s lazy attempt failed: %s",
-                        account_id, type(exc).__name__)
-        while time.monotonic() < deadline:
-            if not self.is_mounted_account(account):
-                proc = self._mount_procs.pop(account.id, None)
-                core.kill_process_group(
-                    proc, grace_seconds=max(
-                        0.05, min(2.0, deadline - time.monotonic())))
-                if not keep_remembered:
-                    try:
-                        core.remember_mounted(self.paths, account.id, False)
-                    except (OSError, ValueError):
-                        pass
-                try:
-                    core.remove_kde_place(self.paths.kde_places_file,
-                                          account.mount_path)
-                    if core.desktop_is_gnome():
-                        core.remove_bookmark(
-                            self.paths.bookmarks_file,
-                            account.mount_path)
-                except OSError:
+                    core.remember_mounted(self.paths, account.id, False)
+                except (OSError, ValueError):
                     pass
-                core.log_activity(self.paths, "unmounted", account.label,
-                                  account.id)
-                return
-            time.sleep(0.2)
+            try:
+                core.remove_kde_place(self.paths.kde_places_file,
+                                      account.mount_path)
+                if core.desktop_is_gnome():
+                    core.remove_bookmark(
+                        self.paths.bookmarks_file,
+                        account.mount_path)
+            except OSError:
+                pass
+            core.log_activity(self.paths, "unmounted", account.label,
+                              account.id)
+            return
         self.logger.error(
-            "unmount %s failed rc=%s (mount still busy; an open "
-            "file or program is probably holding it)",
-            account_id, None if res is None else res.returncode)
+            "unmount %s failed after %d attempt(s) rc=%s (mount "
+            "still busy; an open file or program is probably "
+            "holding it)",
+            account_id, attempts,
+            None if res is None else res.returncode)
         raise ZsSyncError("err_unmount_failed")
 
     # -- storage / share / trash ---------------------------------------------
